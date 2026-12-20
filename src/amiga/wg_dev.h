@@ -15,7 +15,12 @@
 #define WGCMD_STATUS    0xF0A1      /* struct WgStatus */
 #define WGCMD_RELEASE   0xF0A2      /* close the socket ahead of RemoveInterface */
 
+/* Bumped whenever WgConfigure/WgStatus or the commands change: the tool
+ * refuses to talk to a wg.device in memory with another value. */
+#define WG_ABI 2
+
 #define WGF_DEBUG 1                 /* log to the serial port (sushi/serial) */
+#define WGF_NOAMISSL 2              /* use the built-in crypto even if AmiSSL is installed */
 
 struct WgConfigure {
 	ULONG     wc_Size;              /* sizeof(struct WgConfigure) */
@@ -46,6 +51,7 @@ struct WgStatus {
 	UWORD ws_ListenPort;
 	ULONG ws_Address;
 	char  ws_LastMessage[120];
+	char  ws_Crypto[48];            /* who does ChaCha20-Poly1305 for data packets */
 };
 
 #endif

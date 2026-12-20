@@ -27,7 +27,15 @@ AmiWG BENCH                     ; crypto speed on this machine
 
 `UP` options: `INTERFACE=wg0`, `UNIT=0` (several tunnels use different
 units and interface names), `NOROUTES`, `NODNS`, `WAIT=10` (seconds to wait
-for the first handshake, 0 = do not wait), `DEBUG` (log to the serial port).
+for the first handshake, 0 = do not wait), `DEBUG` (log to the serial port),
+`NOAMISSL` (see below).
+
+## AmiSSL
+
+If AmiSSL 5.1 or newer is installed, wg.device lets it encrypt and decrypt
+the data packets (ChaCha20-Poly1305); otherwise it uses its own 68k code.
+Before it is used, AmiSSL's output is checked against the built-in code.
+`AmiWG STATUS` shows which one is in use; `AmiWG BENCH` measures both.
 
 ## The configuration file
 
@@ -58,8 +66,8 @@ or IPv4 address. The endpoint name is looked up once, at `UP`.
 2. Adds the interface (`wg0`) as point-to-point, with `Address` from the file.
 3. For each `AllowedIPs` entry it adds a route through the tunnel. For
    `0.0.0.0/0` it adds `0.0.0.0/1` and `128.0.0.0/1` rather than replacing
-   your default route. The server's address keeps a host route through
-   your normal gateway.
+   your default route. If the server is not on your local network, its
+   address keeps a host route through your normal gateway.
 4. Adds the `DNS` servers.
 5. Writes everything it changed to `ENV:AmiWG/wg0.state`. `DOWN` undoes it.
 

@@ -36,7 +36,7 @@ $(shell mkdir -p obj/core obj/amiga obj/tool out)
 
 core_c   := $(wildcard src/core/*.c)
 core_obj := $(patsubst src/%.c,obj/%.o,$(core_c))
-dev_c    := src/amiga/wgdev.c src/amiga/amiga_libc.c src/amiga/amiga_memcmp.c
+dev_c    := src/amiga/wgdev.c src/amiga/amiga_libc.c src/amiga/amiga_memcmp.c src/amiga/wg_amissl.c
 dev_obj  := $(patsubst src/%.c,obj/%.o,$(dev_c))
 # dev_a_support.o first: the Resident tag must be in the first hunk.
 device_objects := obj/dev_a_support.o $(dev_obj) $(core_obj)
@@ -44,7 +44,7 @@ device_objects := obj/dev_a_support.o $(dev_obj) $(core_obj)
 tool_c   := $(wildcard src/tool/*.c)
 tool_obj := $(patsubst src/%.c,obj/%.o,$(tool_c))
 program_objects := obj/gcc8_c_support.o obj/gcc8_a_support.o $(tool_obj) $(core_obj) \
-                   obj/amiga/amiga_memcmp.o obj/devblob.o
+                   obj/amiga/amiga_memcmp.o obj/amiga/wg_amissl.o obj/devblob.o
 
 .PHONY: all clean linux test FORCE
 

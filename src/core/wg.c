@@ -286,7 +286,8 @@ static void send_data(wg_dev *d, const u8 *ip, u32 len)
 	wg_put_le64(b + 8, k->send_counter);
 	if (len) memcpy(b + DATA_HDR, ip, len);
 	if (padded > len) memset(b + DATA_HDR + len, 0, padded - len);
-	wg_aead_encrypt(b + DATA_HDR, b + DATA_HDR, padded, NULL, 0, k->send_counter, k->send_key);
+	if (d->ops->seal) d->ops->seal(d->ctx, b + DATA_HDR, b + DATA_HDR, padded, k->send_counter, k->send_key);
+	else wg_aead_encrypt(b + DATA_HDR, b + DATA_HDR, padded, NULL, 0, k->send_counter, k->send_key);
 	k->send_counter++;
 	send_udp(d, b, DATA_HDR + padded + WG_TAG_LEN);
 	sent_authenticated(d);
@@ -561,7 +562,8 @@ static void handle_data(wg_dev *d, const u8 *m, u32 len, const wg_endpoint *from
 
 	if (d->now - k->created >= REJECT_AFTER_TIME) { d->st.dropped++; return; }
 	if (plen > WG_BUF_SIZE) { d->st.dropped++; return; }
-	if (wg_aead_decrypt(p, m + DATA_HDR, plen, NULL, 0, ctr, k->recv_key)) { d->st.dropped++; return; }
+	if (d->ops->open ? d->ops->open(d->ctx, p, m + DATA_HDR, plen, ctr, k->recv_key)
+	                 : wg_aead_decrypt(p, m + DATA_HDR, plen, NULL, 0, ctr, k->recv_key)) { d->st.dropped++; return; }
 	if (!replay_ok(k, ctr)) { d->st.dropped++; return; }
 
 	if (k == &d->next) {

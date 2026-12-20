@@ -32,6 +32,11 @@ typedef struct wg_ops {
 	void (*log)(void *ctx, int level, const char *msg);
 	/* Optional: state changed (handshake done, session lost). */
 	void (*event)(void *ctx, int up);
+	/* Optional: ChaCha20-Poly1305 for data packets (e.g. AmiSSL). Same
+	 * contract as wg_aead_encrypt/decrypt with no associated data; NULL =
+	 * the built-in code. */
+	void (*seal)(void *ctx, u8 *dst, const u8 *src, u32 len, u64 counter, const u8 key[32]);
+	int  (*open)(void *ctx, u8 *dst, const u8 *src, u32 len, u64 counter, const u8 key[32]);
 } wg_ops;
 
 typedef struct {

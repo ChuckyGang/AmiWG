@@ -36,6 +36,7 @@
 #include "wg_sana2.h"
 #include "wg_bsdsocket.h"
 #include "wg_dev.h"
+#include "wg_amissl.h"
 #include "amiga_libc.h"
 
 struct ExecBase *SysBase;
@@ -95,6 +96,7 @@ struct WgUnit {
 	wg_rand rng;
 	ULONG peer_addr;
 	ULONG flags;
+	wg_amissl ssl;                  /* open in the unit process when available */
 	ULONG tai_floor;                /* seconds: from ENVARC at configure, never go below */
 	ULONG tai_mark;                 /* last value written to ENVARC */
 	u8 last_tai[12];
@@ -316,7 +318,21 @@ static void op_event(void *ctx, int up)
 	(void)ctx; (void)up;
 }
 
-static const wg_ops amiga_ops = { op_send, op_deliver, op_random, op_tai64n, op_log, op_event };
+static void op_seal(void *ctx, u8 *dst, const u8 *src, u32 len, u64 counter, const u8 key[32])
+{
+	struct WgUnit *u = (struct WgUnit *)ctx;
+	if (u->ssl.base) wg_amissl_seal(&u->ssl, dst, src, len, counter, key);
+	else wg_aead_encrypt(dst, src, len, NULL, 0, counter, key);
+}
+
+static int op_open(void *ctx, u8 *dst, const u8 *src, u32 len, u64 counter, const u8 key[32])
+{
+	struct WgUnit *u = (struct WgUnit *)ctx;
+	if (u->ssl.base) return wg_amissl_open_pkt(&u->ssl, dst, src, len, counter, key);
+	return wg_aead_decrypt(dst, src, len, NULL, 0, counter, key);
+}
+
+static const wg_ops amiga_ops = { op_send, op_deliver, op_random, op_tai64n, op_log, op_event, op_seal, op_open };
 
 /* -------------------------------------------------------- unit helpers */
 
@@ -417,6 +433,12 @@ static void do_configure(struct WgUnit *u, struct IOSana2Req *io)
 	wg_set_endpoint(u->wg, c->wc_EndpointAddr, c->wc_Config.endpoint_port);
 	u->peer_addr = c->wc_PeerAddr;
 	load_tai_mark(u);
+	if (u->flags & WGF_NOAMISSL) {
+		if (u->ssl.base) wg_amissl_close(&u->ssl);
+	} else if (!u->ssl.base) {
+		int why = wg_amissl_open(&u->ssl);
+		unit_log(u, WG_LOG_INFO, why ? wg_amissl_why(why) : "data packets: AmiSSL");
+	}
 	u->configured = 1;
 	u->stats.Reconfigurations++;
 	io->ios2_Req.io_Error = 0;
@@ -555,6 +577,7 @@ static void unit_cleanup(struct WgUnit *u)
 		FreeVec(u->wg);
 		u->wg = NULL;
 	}
+	if (u->ssl.base) wg_amissl_close(&u->ssl);
 	close_socket(u);
 	if (u->treq) {
 		CloseDevice(&u->treq->tr_node);
@@ -674,7 +697,7 @@ struct Device *DevInitImpl(struct Device *dev, BPTR seglist, struct ExecBase *sy
 	dev->dd_Library.lib_Node.ln_Name = DevName;
 	dev->dd_Library.lib_Flags = LIBF_SUMUSED | LIBF_CHANGED;
 	dev->dd_Library.lib_Version = 0;
-	dev->dd_Library.lib_Revision = 1;
+	dev->dd_Library.lib_Revision = WG_ABI;
 	dev->dd_Library.lib_IdString = DevIdString;
 	InitSemaphore(&UnitLock);
 	return dev;
@@ -703,7 +726,7 @@ static struct WgUnit *start_unit(ULONG num)
 
 	tags[0].ti_Tag = NP_Entry;      tags[0].ti_Data = (ULONG)UnitProcEntry;
 	tags[1].ti_Tag = NP_Name;       tags[1].ti_Data = (ULONG)name;
-	tags[2].ti_Tag = NP_StackSize;  tags[2].ti_Data = 16384;
+	tags[2].ti_Tag = NP_StackSize;  tags[2].ti_Data = 32768;   /* AmiSSL wants room */
 	tags[3].ti_Tag = NP_Priority;   tags[3].ti_Data = 5;
 	tags[4].ti_Tag = TAG_DONE;
 	u->proc = CreateNewProc(tags);
@@ -844,6 +867,7 @@ static void fill_status(struct WgUnit *u, struct WgStatus *s)
 	s->ws_Configured = u->configured;
 	s->ws_Online = u->online;
 	wg_strlcpy(s->ws_LastMessage, u->lastmsg, sizeof(s->ws_LastMessage));
+	wg_strlcpy(s->ws_Crypto, u->ssl.base ? u->ssl.version : "built-in (68k C)", sizeof(s->ws_Crypto));
 	s->ws_NoReadRequest = u->no_read;
 	if (!u->configured || !d) return;
 	now = u->clock_ms;            /* last tick's value: no timer calls from here */

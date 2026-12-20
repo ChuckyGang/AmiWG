@@ -32,6 +32,7 @@
 #include "wg_bsdsocket.h"
 #include "wg_dev.h"
 #include "wg_selftest.h"
+#include "wg_amissl.h"
 #include "version.h"
 
 extern struct ExecBase *SysBase;
@@ -42,9 +43,9 @@ struct Device *TimerBase;
 extern const unsigned char wg_device_bin[];
 extern const unsigned long wg_device_bin_size;
 
-#define TEMPLATE "CONFIG,UP/S,DOWN/S,STATUS/S,GENKEY/S,PUBKEY/K,INTERFACE/K,UNIT/K/N,NOROUTES/S,NODNS/S,WAIT/K/N,DEBUG/S,SELFTEST/S,BENCH/S"
+#define TEMPLATE "CONFIG,UP/S,DOWN/S,STATUS/S,GENKEY/S,PUBKEY/K,INTERFACE/K,UNIT/K/N,NOROUTES/S,NODNS/S,WAIT/K/N,DEBUG/S,NOAMISSL/S,SELFTEST/S,BENCH/S"
 enum { A_CONFIG, A_UP, A_DOWN, A_STATUS, A_GENKEY, A_PUBKEY, A_IFACE, A_UNIT, A_NOROUTES, A_NODNS,
-       A_WAIT, A_DEBUG, A_SELFTEST, A_BENCH, A_COUNT };
+       A_WAIT, A_DEBUG, A_NOAMISSL, A_SELFTEST, A_BENCH, A_COUNT };
 
 #define SEED_FILE "ENVARC:AmiWG/random.seed"
 #define MAX_STATE 4096
@@ -169,26 +170,47 @@ static BPTR loadseg_mem(const u8 *data, u32 size)
 	return 0;
 }
 
+/* 1 = our wg.device is in memory, 0 = none, -1 = another build is
+ * in use (cannot be replaced while tunnels are up). An unused older
+ * build is removed so the embedded one can be loaded. */
 static int device_loaded(void)
 {
-	struct Node *n;
+	struct Library *d;
+	int r;
 	Forbid();
-	n = FindName(&SysBase->DeviceList, (CONST_STRPTR)WG_DEVNAME);
+	d = (struct Library *)FindName(&SysBase->DeviceList, (CONST_STRPTR)WG_DEVNAME);
+	if (!d) r = 0;
+	else if (d->lib_Revision == WG_ABI) r = 1;
+	else if (d->lib_OpenCnt == 0) {
+		RemDevice((struct Device *)d);
+		r = FindName(&SysBase->DeviceList, (CONST_STRPTR)WG_DEVNAME) ? -1 : 0;
+	} else r = -1;
 	Permit();
-	return n != NULL;
+	return r;
+}
+
+static int device_ok(void)
+{
+	int r = device_loaded();
+	if (r < 0)
+		out("AmiWG: an older wg.device is in memory and in use. Run AmiWG DOWN for\n"
+		    "       every tunnel (or reboot), then try again.\n");
+	return r;
 }
 
 static int ensure_device(void)
 {
 	struct Resident *rt;
 	BPTR seg;
-	if (device_loaded()) return 0;
+	int r = device_ok();
+	if (r < 0) return -1;
+	if (r > 0) return 0;
 	seg = loadseg_mem(wg_device_bin, (u32)wg_device_bin_size);
 	if (!seg) { out("AmiWG: cannot load wg.device (no room in T: or RAM:?)\n"); return -1; }
 	rt = find_romtag(seg);
 	if (!rt) { UnLoadSeg(seg); out("AmiWG: the built-in wg.device is damaged\n"); return -1; }
 	if (!InitResident(rt, seg)) UnLoadSeg(seg);
-	if (!device_loaded()) { out("AmiWG: wg.device did not start (out of memory?)\n"); return -1; }
+	if (device_loaded() != 1) { out("AmiWG: wg.device did not start (out of memory?)\n"); return -1; }
 	return 0;
 }
 
@@ -235,7 +257,7 @@ static int get_status(ULONG unit, struct WgStatus *st)
 {
 	devh h;
 	LONG r;
-	if (!device_loaded() || dev_open(&h, unit)) return -1;
+	if (device_ok() != 1 || dev_open(&h, unit)) return -1;
 	r = dev_cmd(&h, WGCMD_STATUS, st, sizeof(*st));
 	dev_close(&h);
 	return r ? -1 : 0;
@@ -287,10 +309,13 @@ static int route_cmd(int type, u32 dst, u32 mask, u32 gw)
 
 /* The current default gateway, from a copy of the routing table. Also
  * learns where the stack puts the first address after the header. */
-static u32 default_gateway(void)
+/* The default gateway, and whether 'addr' is on a directly connected
+ * network (a route without a gateway that covers it). */
+static u32 default_gateway(u32 addr, int *local)
 {
 	u8 *t, *p;
 	u32 gw = 0;
+	*local = 0;
 	t = (u8 *)GetRouteInfo(AF_INET, 0);
 	if (!t) return 0;
 	for (p = t; ; ) {
@@ -320,6 +345,10 @@ static u32 default_gateway(void)
 			sa += salen ? (salen + 3) & ~3u : 4;
 		}
 		if (dst == 0 && (!have_mask || mask == 0) && (flags & RTF_GATEWAY) && g) gw = g;
+		else if (!(flags & RTF_GATEWAY) && (flags & RTF_UP)) {
+			if (flags & RTF_HOST) { if (dst == addr) *local = 1; }
+			else if (have_mask && mask && (addr & mask) == dst) *local = 1;
+		}
 		p += len;
 	}
 	FreeRouteInfo(t);
@@ -465,7 +494,7 @@ static void fmt_bytes(char *b, u32 size, u32 hi, u32 lo)
 /* ---------------------------------------------------------------- UP */
 
 static LONG cmd_up(const char *conf, const char *iface, ULONG unit, int noroutes, int nodns,
-                   ULONG wait, int debug)
+                   ULONG wait, int debug, int noamissl)
 {
 	struct WgConfigure *wc = NULL;
 	wg_config *c;
@@ -513,7 +542,7 @@ static LONG cmd_up(const char *conf, const char *iface, ULONG unit, int noroutes
 	have_dev = 1;
 
 	wc->wc_Size = sizeof(*wc);
-	wc->wc_Flags = debug ? WGF_DEBUG : 0;
+	wc->wc_Flags = (debug ? WGF_DEBUG : 0) | (noamissl ? WGF_NOAMISSL : 0);
 	wc->wc_EndpointAddr = epaddr;
 	wc->wc_PeerAddr = peer;
 	wg_rand_bytes(&Rng, wc->wc_Entropy, sizeof(wc->wc_Entropy));
@@ -556,8 +585,11 @@ static LONG cmd_up(const char *conf, const char *iface, ULONG unit, int noroutes
 		for (i = 0; i < c->nallowed; i++)
 			if ((epaddr & c->allowed[i].mask) == c->allowed[i].net) covers_ep = 1;
 		if (covers_ep) {
-			gw = default_gateway();
-			if (gw) {
+			int local;
+			gw = default_gateway(epaddr, &local);
+			if (local) {
+				/* same network: the network route beats the /1 halves */
+			} else if (gw) {
 				ip_str(a, epaddr);
 				ip_str(b, gw);
 				if (route_cmd(RTM_ADD, epaddr, 0xffffffffu, gw) == 0) st_add(st, "route %s 255.255.255.255 %s\n", a, b);
@@ -604,6 +636,7 @@ static LONG cmd_up(const char *conf, const char *iface, ULONG unit, int noroutes
 			if (SetSignal(0, SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) break;
 			if (get_status(unit, &ws) == 0 && ws.ws_Handshakes) {
 				out("Connected: handshake with the peer completed.\n");
+				out("Data packets encrypted by: %s\n", ws.ws_Crypto);
 				goto done;
 			}
 			Delay(10);
@@ -729,6 +762,7 @@ static LONG cmd_status(const char *iface, ULONG unit)
 	if (ws.ws_Dropped || ws.ws_NotAllowed || ws.ws_NoReadRequest)
 		out("  dropped    %u bad, %u outside AllowedIPs, %u with no read queued\n",
 		    ws.ws_Dropped, ws.ws_NotAllowed, ws.ws_NoReadRequest);
+	out("  crypto     %s\n", ws.ws_Crypto);
 	if (ws.ws_LastMessage[0]) out("  last       %s\n", ws.ws_LastMessage);
 	return RETURN_OK;
 }
@@ -792,7 +826,8 @@ static LONG cmd_bench(void)
 	static u8 buf[1436];
 	u8 key[32], k[32], p[32], r[32];
 	ULONG ms, n, kbs;
-	int i;
+	int i, pass;
+	wg_amissl ssl;
 
 	if (!TimerBase) { out("AmiWG: no timer.device\n"); return RETURN_FAIL; }
 	EFreq = ReadEClock(&t0);
@@ -808,18 +843,31 @@ static LONG cmd_bench(void)
 	ms = elapsed_ms(&t0, &t1);
 	out("%u ms each, about %u ms per handshake\n", ms / 4, ms);
 
-	out("ChaCha20-Poly1305, 1420-byte packets: ");
+	out("ChaCha20-Poly1305, 1420-byte packets\n");
 	memset(buf, 0x5a, sizeof(buf));
-	n = 0;
-	ReadEClock(&t0);
-	do {
-		for (i = 0; i < 8; i++) wg_aead_encrypt(buf, buf, 1420, NULL, 0, n + (ULONG)i, key);
-		n += 8;
-		ReadEClock(&t1);
-		ms = elapsed_ms(&t0, &t1);
-	} while (ms < 2000);
-	kbs = ms ? (n * 1420u / ms) * 1000u / 1024u : 0;
-	out("%u KB/s (%u packets in %u ms)\n", kbs, n, ms);
+	for (pass = 0; pass < 2; pass++) {
+		if (pass == 1) {
+			int why = wg_amissl_open(&ssl);
+			if (why) { out("  AmiSSL:   not used: %s\n", wg_amissl_why(why)); break; }
+			out("  AmiSSL:   ");
+		} else {
+			out("  built-in: ");
+		}
+		n = 0;
+		ReadEClock(&t0);
+		do {
+			for (i = 0; i < 8; i++) {
+				if (pass) wg_amissl_seal(&ssl, buf, buf, 1420, n + (ULONG)i, key);
+				else wg_aead_encrypt(buf, buf, 1420, NULL, 0, n + (ULONG)i, key);
+			}
+			n += 8;
+			ReadEClock(&t1);
+			ms = elapsed_ms(&t0, &t1);
+		} while (ms < 2000);
+		kbs = ms ? (n * 1420u / ms) * 1000u / 1024u : 0;
+		out("%u KB/s (%u packets in %u ms)%s%s\n", kbs, n, ms, pass ? ", " : "", pass ? ssl.version : "");
+		if (pass) wg_amissl_close(&ssl);
+	}
 
 	out("BLAKE2s: ");
 	n = 0;
@@ -870,10 +918,11 @@ LONG amiwg_main(void)
 	else if (args[A_STATUS]) rc = cmd_status(iface, unit);
 	else if (args[A_UP] || args[A_CONFIG])
 		rc = cmd_up((const char *)args[A_CONFIG], iface, unit, args[A_NOROUTES] != 0,
-		            args[A_NODNS] != 0, wait, args[A_DEBUG] != 0);
+		            args[A_NODNS] != 0, wait, args[A_DEBUG] != 0, args[A_NOAMISSL] != 0);
 	else {
 		out("%s\n", AMIWG_VERSTRING + 6);
 		out("Usage: AmiWG UP <file.conf> [INTERFACE=wg0] [UNIT=0] [NOROUTES] [NODNS] [WAIT=10] [DEBUG]\n"
+		    "                [NOAMISSL]\n"
 		    "       AmiWG DOWN [INTERFACE=wg0]\n"
 		    "       AmiWG STATUS [INTERFACE=wg0] [UNIT=0]\n"
 		    "       AmiWG GENKEY\n"

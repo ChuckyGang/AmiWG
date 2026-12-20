@@ -81,7 +81,7 @@ static void lb_tai(void *ctx, u8 out[12])
 static void lb_log(void *ctx, int level, const char *msg) { (void)ctx; (void)level; (void)msg; }
 static void lb_event(void *ctx, int up) { if (up) ((lb_side *)ctx)->ups++; }
 
-static const wg_ops lb_ops = { lb_send, lb_deliver, lb_random, lb_tai, lb_log, lb_event };
+static const wg_ops lb_ops = { lb_send, lb_deliver, lb_random, lb_tai, lb_log, lb_event, NULL, NULL };
 
 /* Move everything queued on both sides across, until quiet. */
 static void lb_pump(lb_side *a, lb_side *b, u32 now)

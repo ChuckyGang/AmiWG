@@ -131,7 +131,7 @@ static void op_log(void *ctx, int level, const char *msg)
 static int events_up;
 static void op_event(void *ctx, int up) { (void)ctx; if (up) events_up++; }
 
-static const wg_ops ops = { op_send, op_deliver, op_random, op_tai64n, op_log, op_event };
+static const wg_ops ops = { op_send, op_deliver, op_random, op_tai64n, op_log, op_event, NULL, NULL };
 
 static void pump(u32 ms)
 {

@@ -1,0 +1,6 @@
+#ifndef AMIWG_VERSION_H
+#define AMIWG_VERSION_H
+#define AMIWG_VERSION  "0.1"
+#define AMIWG_DATE     "20.12.2026"
+#define AMIWG_VERSTRING "$VER: AmiWG " AMIWG_VERSION " (" AMIWG_DATE ")"
+#endif

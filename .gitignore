@@ -1,0 +1,9 @@
+obj/
+out/
+host/wgtest
+host/crypto-cli
+host/selftest
+__pycache__/
+Disk.info
+Disk.info.uaem
+test/amiga/

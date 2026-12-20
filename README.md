@@ -1,0 +1,108 @@
+# AmiWG: a WireGuard® VPN client for AmigaOS 3.x
+
+AmiWG connects an Amiga to a WireGuard VPN server. It reads the same
+`.conf` file a server hands out for a phone or laptop.
+
+- **wg.device**: a SANA-II point-to-point network driver whose "wire" is
+  the encrypted tunnel. It is built into the AmiWG program, so there is
+  nothing to install in DEVS:.
+- **AmiWG**: the command that brings the tunnel up and down. With Roadshow
+  it adds the interface, routes and name servers by itself.
+
+Requirements: AmigaOS 3.x, a 68020 or better (68040/68060 recommended), and
+a TCP/IP stack. Automatic setup needs Roadshow; wg.device itself works with
+any SANA-II stack.
+
+## Usage
+
+```
+AmiWG UP Work:VPN/home.conf     ; connect (UP is the default with a file)
+AmiWG STATUS                    ; handshake, endpoint, traffic
+AmiWG DOWN                      ; disconnect, remove routes and DNS
+AmiWG GENKEY                    ; new key pair
+AmiWG PUBKEY=<private key>      ; public key for a private key
+AmiWG SELFTEST                  ; crypto + protocol self-test
+AmiWG BENCH                     ; crypto speed on this machine
+```
+
+`UP` options: `INTERFACE=wg0`, `UNIT=0` (several tunnels use different
+units and interface names), `NOROUTES`, `NODNS`, `WAIT=10` (seconds to wait
+for the first handshake, 0 = do not wait), `DEBUG` (log to the serial port).
+
+## The configuration file
+
+The standard format; Linux-only settings (PostUp, Table, ...) are ignored.
+
+```
+[Interface]
+PrivateKey = <Amiga private key>
+Address = 10.8.0.2/24
+DNS = 10.8.0.1
+MTU = 1420                 # optional
+ListenPort = 51820         # optional, default: any free port
+
+[Peer]
+PublicKey = <server public key>
+PresharedKey = <optional>
+Endpoint = vpn.example.com:51820
+AllowedIPs = 10.8.0.0/24   # or 0.0.0.0/0 to send everything through the tunnel
+PersistentKeepalive = 25   # optional, keeps NAT mappings alive
+```
+
+Limits: one `[Peer]`, IPv4 only (IPv6 entries are skipped), endpoint by name
+or IPv4 address. The endpoint name is looked up once, at `UP`.
+
+## What UP does with Roadshow
+
+1. Loads wg.device (if it isn't in memory yet) and hands it the configuration.
+2. Adds the interface (`wg0`) as point-to-point, with `Address` from the file.
+3. For each `AllowedIPs` entry it adds a route through the tunnel. For
+   `0.0.0.0/0` it adds `0.0.0.0/1` and `128.0.0.0/1` rather than replacing
+   your default route. The server's address keeps a host route through
+   your normal gateway.
+4. Adds the `DNS` servers.
+5. Writes everything it changed to `ENV:AmiWG/wg0.state`. `DOWN` undoes it.
+
+## Server side
+
+Any WireGuard server works. On Linux, for example:
+
+```
+# /etc/wireguard/wg0.conf on the server
+[Interface]
+Address = 10.8.0.1/24
+ListenPort = 51820
+PrivateKey = <server private key>
+
+[Peer]  # the Amiga
+PublicKey = <Amiga public key, from AmiWG GENKEY>
+AllowedIPs = 10.8.0.2/32
+```
+
+## Notes
+
+- The handshake's timestamp must grow from one connection to the next.
+  Amiga clocks are often wrong, so AmiWG keeps a mark in
+  `ENVARC:AmiWG/tai64n.mark` and never goes below it. If the server ignores
+  every handshake, the key was probably used on another device whose clock
+  was ahead: give the Amiga its own key pair (one key per device).
+- Random numbers come from timer and beam-position jitter, packet timing and
+  a seed kept in `ENVARC:AmiWG/random.seed` between runs.
+- The Amiga starts the connection, so an `Endpoint` is required.
+
+## Building
+
+Bartman's m68k-amiga-elf toolchain (VS Code amiga-debug extension):
+
+```
+make            # out/AmiWG (wg.device inside) and out/wg.device
+make test       # Linux: self-test, crypto vectors, and interop with the
+                # Linux kernel's WireGuard in a network namespace (no root)
+```
+
+The protocol and crypto core (`src/core`) is plain C shared by both builds.
+The crypto is written for 68k: X25519 uses 16x16-bit multiplies, so it never
+needs the 64-bit `mulu.l` that the 68060 traps.
+
+"WireGuard" is a registered trademark of Jason A. Donenfeld. AmiWG is an
+independent implementation of the protocol.

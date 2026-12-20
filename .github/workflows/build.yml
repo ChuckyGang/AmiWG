@@ -75,8 +75,16 @@ jobs:
 
       # Handshake, PSK, responder, rekey and peer restart against the
       # Linux kernel's WireGuard, in a private network namespace.
+      # Ubuntu's AppArmor profile for wg lets it read keys only from its
+      # own places, not from the test's temporary directory: unload it.
       - name: Interop with kernel WireGuard
         run: |
+          for prof in wg wg-quick; do
+            if [ -e /etc/apparmor.d/$prof ]; then
+              echo "unloading AppArmor profile $prof"
+              sudo apparmor_parser -R /etc/apparmor.d/$prof || true
+            fi
+          done
           if sudo modprobe wireguard; then
             sudo unshare -n bash test/kernel_test.sh
           else

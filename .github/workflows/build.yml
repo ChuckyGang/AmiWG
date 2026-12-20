@@ -1,0 +1,126 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Bartman's m68k-amiga-elf-gcc + elf2hunk, fetched from the VS Code
+      # extension's .vsix.
+      - name: Cache Bartman toolchain
+        id: bartman-cache
+        uses: actions/cache@v4
+        with:
+          path: bartman
+          key: bartman-amiga-debug-1.8.2
+
+      - name: Fetch Bartman toolchain
+        if: steps.bartman-cache.outputs.cache-hit != 'true'
+        env:
+          BARTMAN_VERSION: 1.8.2
+        run: |
+          curl -fsSL -o bartman.vsix \
+            "https://bartmanabyss.gallery.vsassets.io/_apis/public/gallery/publisher/bartmanabyss/extension/amiga-debug/${BARTMAN_VERSION}/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage"
+          unzip -q bartman.vsix -d bartman
+          rm bartman.vsix
+
+      # AmiWG carries wg.device inside; the device is uploaded on its own
+      # as well for other SANA-II stacks that want it in DEVS:.
+      - name: Build AmiWG + wg.device
+        run: |
+          BARTMAN="$PWD/bartman/extension/bin/linux"
+          chmod +x "$BARTMAN/elf2hunk"
+          find "$BARTMAN/opt/bin" "$BARTMAN/opt/libexec" "$BARTMAN/opt/m68k-amiga-elf/bin" \
+               -type f -exec chmod +x {} +
+          make BARTMAN="$BARTMAN"
+
+      - name: Upload Amiga binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: AmiWG
+          path: |
+            out/AmiWG
+            out/AmiWG.info
+            out/wg.device
+          if-no-files-found: error
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q wireguard-tools
+          pip install -q cryptography pynacl
+
+      - name: Build Linux test programs
+        run: make linux
+
+      # The protocol and crypto core, the same C code the Amiga build uses.
+      - name: Self-test and crypto vectors
+        run: |
+          host/selftest
+          python3 test/crypto_tests.py
+
+      # Handshake, PSK, responder, rekey and peer restart against the
+      # Linux kernel's WireGuard, in a private network namespace.
+      - name: Interop with kernel WireGuard
+        run: |
+          if sudo modprobe wireguard; then
+            sudo unshare -n bash test/kernel_test.sh
+          else
+            echo "::warning::no wireguard kernel module on this runner; interop test skipped"
+          fi
+
+  release:
+    needs: [build, test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Download Amiga binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: AmiWG
+          path: out
+      - name: Set release date
+        id: date
+        run: echo "DATE=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+      - name: Create LHA archive
+        run: |
+          ARCHIVE="AmiWG-PROTO.lha"   # fixed name: one link always gets the newest
+          python3 support/make_lha.py "$ARCHIVE" \
+            "AmiWG/AmiWG:out/AmiWG" \
+            "AmiWG/AmiWG.info:out/AmiWG.info" \
+            "AmiWG/Devs/wg.device:out/wg.device" \
+            "AmiWG/README.md:README.md" \
+            "AmiWG/LICENSE:LICENSE" \
+            "AmiWG/Catalogs/AmiWG.cd:catalogs/AmiWG.cd" \
+            "AmiWG/Catalogs/README.txt:catalogs/README.txt" \
+            "AmiWG/support/gencat.py:support/gencat.py"
+          ls -lh "$ARCHIVE"
+      - name: Replace rolling PROTO release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete proto --yes 2>/dev/null || true
+          git push --delete origin proto 2>/dev/null || true
+          gh release create proto \
+            --title "AmiWG ${{ steps.date.outputs.DATE }} PROTO" \
+            --notes "Automated prototype build from commit \`${{ github.sha }}\`. AmiWG has wg.device built in; Devs/wg.device is only for other SANA-II stacks that want it from DEVS:. Needs a 68020+ and Roadshow for automatic setup. Tested on an A1200 with a 68060 and Roadshow 1.15." \
+            --prerelease \
+            "AmiWG-PROTO.lha"

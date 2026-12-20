@@ -6,12 +6,19 @@ AmiWG connects an Amiga to a WireGuard VPN server. It reads the same
 - **wg.device**: a SANA-II point-to-point network driver whose "wire" is
   the encrypted tunnel. It is built into the AmiWG program, so there is
   nothing to install in DEVS:.
-- **AmiWG**: the command that brings the tunnel up and down. With Roadshow
-  it adds the interface, routes and name servers by itself.
+- **AmiWG**: one program, a window when started from Workbench and a
+  command in the Shell. It brings tunnels up and down; with Roadshow it
+  adds the interface, routes and name servers by itself.
 
 Requirements: AmigaOS 3.x, a 68020 or better (68040/68060 recommended), and
 a TCP/IP stack. Automatic setup needs Roadshow; wg.device itself works with
-any SANA-II stack.
+any SANA-II stack. AmiSSL 5.1+ is used for the data packets when installed.
+
+**Download:** [AmiWG-PROTO.lha](https://github.com/ChuckyGang/AmiWG/releases/download/proto/AmiWG-PROTO.lha),
+built automatically from the newest commit. Prototype: tested on an A1200
+with a 68060 (Warp 1260) and Roadshow 1.15, against the Linux kernel's
+WireGuard, including a full tunnel with DNS. About 400-470 KB/s through
+the tunnel on a 100 MHz 68060 (the CPU is the limit).
 
 ## The window
 
@@ -134,6 +141,15 @@ AllowedIPs = 10.8.0.2/32
 All texts (Shell and window) are in `catalogs/AmiWG.cd`; see
 `catalogs/README.txt` for making `LOCALE:Catalogs/<language>/AmiWG.catalog`.
 
+## Testing against a Linux box
+
+- `test/realserver.py test/amiga/server.conf`: the Linux kernel's WireGuard
+  in a private network namespace, no root needed. Behind the tunnel
+  (10.8.0.1) it answers ping and has speed-test ports (TCP 5001 sink,
+  5002 source, 8080 HTTP).
+- `sudo bash test/fullserver.sh up|down`: a full-tunnel server with
+  forwarding and NAT, to test `AllowedIPs = 0.0.0.0/0` and DNS.
+
 ## Building
 
 Bartman's m68k-amiga-elf toolchain (VS Code amiga-debug extension):
@@ -150,3 +166,7 @@ needs the 64-bit `mulu.l` that the 68060 traps.
 
 "WireGuard" is a registered trademark of Jason A. Donenfeld. AmiWG is an
 independent implementation of the protocol.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

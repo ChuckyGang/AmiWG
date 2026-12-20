@@ -6,7 +6,7 @@ Level-0 headers — compatible with all Amiga LhA/LhArc versions.
 Usage:
   python3 support/make_lha.py output.lha arcdir/file1 arcdir/file2 ...
   The archive path inside the LHA is taken from the argument as given,
-  so pass  iSCSIMount/iSCSIMount.exe  to store under that path.
+  so pass  AmiWG/AmiWG:out/AmiWG  to store out/AmiWG as AmiWG/AmiWG.
 """
 
 import struct, sys, os
@@ -44,7 +44,7 @@ def _lha0_entry(arcpath: str, filedata: bytes) -> bytes:
 def create(output_path: str, entries: list) -> None:
     """
     entries: list of (arcpath, real_filepath) tuples.
-    arcpath is the path stored inside the archive (e.g. 'iSCSIMount/iSCSIMount.exe').
+    arcpath is the path stored inside the archive (e.g. "AmiWG/AmiWG").
     """
     with open(output_path, 'wb') as f:
         for arcpath, real_path in entries:
@@ -57,7 +57,7 @@ def create(output_path: str, entries: list) -> None:
 if __name__ == '__main__':
     if len(sys.argv) < 3:
         print(f"Usage: {sys.argv[0]} output.lha [arcpath:realpath ...]")
-        print(f"  e.g. {sys.argv[0]} out.lha iSCSIMount/iSCSIMount.exe:out/AmiPart.exe")
+        print(f"  e.g. {sys.argv[0]} out.lha AmiWG/AmiWG:out/AmiWG")
         sys.exit(1)
 
     output = sys.argv[1]

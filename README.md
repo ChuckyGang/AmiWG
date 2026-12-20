@@ -13,7 +13,38 @@ Requirements: AmigaOS 3.x, a 68020 or better (68040/68060 recommended), and
 a TCP/IP stack. Automatic setup needs Roadshow; wg.device itself works with
 any SANA-II stack.
 
-## Usage
+## The window
+
+Double-click the AmiWG icon. The window lists your tunnels: the `.conf`
+files in `ENVARC:AmiWG/Tunnels` (another drawer with the `TUNNELS` tooltype).
+
+- **Connect / Disconnect**, or double-click a tunnel. The status on the right
+  (handshake, endpoint, traffic, crypto) updates every second.
+- **New...** makes a key pair and a tunnel file to fill in; the public key
+  (for the server) is copied to the clipboard and the file opens in the
+  editor (`EDITOR` variable, otherwise `C:Ed`).
+- **Import...** copies a `.conf` from the server into the tunnels drawer.
+- **Copy key** puts the selected tunnel's public key in the clipboard.
+- Tunnels stay up when the window is closed; they live in wg.device and
+  Roadshow, not in the program.
+
+Tooltypes of the AmiWG icon (remove the brackets to switch one on):
+
+| Tooltype | |
+|---|---|
+| `TUNNELS=<drawer>` | where the `.conf` files are |
+| `CONFIG=<file>` | connect this tunnel when AmiWG starts |
+| `NOWINDOW` | with `CONFIG`: connect and quit, no window |
+| `DONOTWAIT` | needed in `WBStartup` (Workbench does not wait for AmiWG) |
+| `DEBUG`, `NOAMISSL` | as the Shell switches |
+
+**Connect at boot:** put AmiWG (with its icon) in `SYS:WBStartup` and switch
+on `CONFIG=...`, `NOWINDOW` and `DONOTWAIT`. Problems show in a requester.
+
+A `.conf` file with an icon whose default tool is AmiWG connects that
+tunnel when double-clicked.
+
+## Shell usage
 
 ```
 AmiWG UP Work:VPN/home.conf     ; connect (UP is the default with a file)
@@ -97,6 +128,11 @@ AllowedIPs = 10.8.0.2/32
 - Random numbers come from timer and beam-position jitter, packet timing and
   a seed kept in `ENVARC:AmiWG/random.seed` between runs.
 - The Amiga starts the connection, so an `Endpoint` is required.
+
+## Translations
+
+All texts (Shell and window) are in `catalogs/AmiWG.cd`; see
+`catalogs/README.txt` for making `LOCALE:Catalogs/<language>/AmiWG.catalog`.
 
 ## Building
 

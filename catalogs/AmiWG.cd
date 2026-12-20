@@ -1,0 +1,380 @@
+## AmiWG.cd - catalog description: every text of AmiWG (Shell and window).
+## CatComp/FlexCat-compatible. The single source of truth for translations.
+##
+## Generate the C header:   python3 support/gencat.py header catalogs/AmiWG.cd src/tool/amiwg_strings.h
+## Make a translation tmpl:  python3 support/gencat.py ct catalogs/AmiWG.cd deutsch.ct deutsch
+## Compile a .catalog:        python3 support/gencat.py catalog catalogs/AmiWG.cd deutsch.ct AmiWG.catalog
+##
+## RULES FOR EDITORS:
+##   * Append new messages at the END OF THIS FILE, never in the middle -
+##     ids are positional and must stay stable for existing catalogs.
+##   * Keep printf-style %-placeholders identical (same order) in translations.
+##   * ISO-8859-1 only (no UTF-8).
+##
+#language english
+#version 1
+#name AmiWG
+;
+;==========================================================================
+; Tunnel control (Shell and GUI)
+;==========================================================================
+MSG_ERR_OLD_DEVICE
+An older wg.device is in memory and in use. Take every tunnel down\n(AmiWG DOWN, or Disconnect), or reboot, then try again.\n
+;
+MSG_ERR_LOAD_DEVICE
+Cannot load wg.device (no room in T: or RAM:?)\n
+;
+MSG_ERR_DEVICE_DAMAGED
+The built-in wg.device is damaged.\n
+;
+MSG_ERR_DEVICE_START
+wg.device did not start (out of memory?)\n
+;
+MSG_ERR_NO_STACK
+No bsdsocket.library: start the TCP/IP stack first.\n
+;
+MSG_ERR_NOT_ROADSHOW
+The TCP/IP stack has no interface or route API (Roadshow has).\nbsdsocket.library %u.%u: %s\nIf that is UAE's emulated bsdsocket, turn it off in the emulator\nand start Roadshow instead.\n
+;
+MSG_BYTES_FMT
+%u bytes
+;
+MSG_ERR_UP_NEEDS_FILE
+UP needs a configuration file.\n
+;
+MSG_ERR_CANNOT_READ
+Cannot read %s\n
+;
+MSG_ERR_NO_MEMORY
+Out of memory.\n
+;
+MSG_ERR_CONF_FMT
+%s: %s\n
+;
+MSG_ERR_ALREADY_UP
+%s is already up (take it down first).\n
+;
+MSG_ERR_RESOLVE
+Cannot resolve %s\n
+;
+MSG_ERR_OPEN_UNIT
+Cannot open wg.device unit %u\n
+;
+MSG_ERR_DEVICE_FMT
+wg.device: %s\n
+;
+MSG_ERR_DEVICE_REFUSED
+it refused the configuration
+;
+MSG_ERR_ADD_IFACE
+Roadshow did not add interface %s (error %d)\n
+;
+MSG_ERR_CONFIG_IFACE
+Roadshow did not configure %s (error %d)\n
+;
+MSG_UP_INFO
+%s: %s -> %s, peer %s:%u\n
+;
+MSG_WARN_HOST_ROUTE
+Warning: no host route to %s via %s (error %d)\n
+;
+MSG_WARN_NO_GATEWAY
+Warning: no default gateway found; the endpoint must be on the local network.\n
+;
+MSG_WARN_ROUTE
+Warning: route %s/%s failed (error %d)\n
+;
+MSG_IPV6_IGNORED
+(IPv6 entries in the configuration are ignored)\n
+;
+MSG_CONNECTED
+Connected: handshake with the peer completed.\n
+;
+MSG_CRYPTO_USED
+Data packets encrypted by: %s\n
+;
+MSG_NO_HANDSHAKE_YET
+No handshake yet%s%s; wg.device keeps trying in the background.\n
+;
+MSG_ERR_NOT_UP
+%s is not up.\n
+;
+MSG_WARN_IFACE_KEPT
+%s is offline; Roadshow kept the interface (error %d)\n
+;
+MSG_IS_DOWN
+%s is down.\n
+;
+;==========================================================================
+; Shell command
+;==========================================================================
+MSG_NOT_RUNNING
+%s: not running\n
+;
+MSG_ST_HEAD
+%s (wg.device unit %u): %s, address %s\n
+;
+MSG_ST_UP
+up
+;
+MSG_ST_NOSESSION
+online, no session
+;
+MSG_ST_OFFLINE
+offline
+;
+MSG_ST_ENDPOINT
+  endpoint   %s:%u
+;
+MSG_ST_LOCALPORT
+, local port %u
+;
+MSG_ST_HANDSHAKE
+  handshake  %u seconds ago (%u so far)\n
+;
+MSG_ST_NO_HANDSHAKE
+  handshake  none yet (%u attempts)\n
+;
+MSG_ST_SENT
+  sent       %u packets, %s\n
+;
+MSG_ST_RECEIVED
+  received   %u packets, %s\n
+;
+MSG_ST_DROPPED
+  dropped    %u bad, %u outside AllowedIPs, %u with no read queued\n
+;
+MSG_ST_CRYPTO
+  crypto     %s\n
+;
+MSG_ST_LAST
+  last       %s\n
+;
+MSG_ERR_BAD_KEY
+Not a valid key.\n
+;
+MSG_SELFTEST_RUN
+Running the crypto and protocol self-test...\n
+;
+MSG_SELFTEST_FAIL
+FAILED: %s\n
+;
+MSG_SELFTEST_OK
+All passed.\n
+;
+MSG_ERR_NO_TIMER
+No timer.device.\n
+;
+MSG_BENCH_X25519
+X25519 (4 per handshake): %u ms each, about %u ms per handshake\n
+;
+MSG_BENCH_AEAD
+ChaCha20-Poly1305, 1420-byte packets\n
+;
+MSG_BENCH_BUILTIN
+  built-in: %u KB/s (%u packets in %u ms)\n
+;
+MSG_BENCH_AMISSL
+  AmiSSL:   %u KB/s (%u packets in %u ms), %s\n
+;
+MSG_BENCH_AMISSL_NOT
+  AmiSSL:   not used: %s\n
+;
+MSG_BENCH_BLAKE2S
+BLAKE2s: %u KB/s\n
+;
+MSG_USAGE_SHORT
+Usage: AmiWG UP <file.conf> | DOWN | STATUS | GENKEY | PUBKEY=<key>\n
+;
+MSG_ERR_IFACE_LONG
+Interface names are at most 15 characters.\n
+;
+MSG_USAGE
+Usage: AmiWG UP <file.conf> [INTERFACE=wg0] [UNIT=0] [NOROUTES] [NODNS] [WAIT=10]\n                [DEBUG] [NOAMISSL]\n       AmiWG DOWN [INTERFACE=wg0]\n       AmiWG STATUS [INTERFACE=wg0] [UNIT=0]\n       AmiWG GENKEY\n       AmiWG PUBKEY=<private key>\n       AmiWG SELFTEST | BENCH\nStarted from Workbench, AmiWG opens its window.\n
+;
+;==========================================================================
+; Window: buttons, labels, menus
+;==========================================================================
+MSG_GUI_OK
+OK
+;
+MSG_GUI_CANCEL
+Cancel
+;
+MSG_GUI_CONNECT
+Connect
+;
+MSG_GUI_DISCONNECT
+Disconnect
+;
+MSG_GUI_NEW
+New...
+;
+MSG_GUI_IMPORT
+Import...
+;
+MSG_GUI_EDIT
+Edit
+;
+MSG_GUI_COPYKEY
+Copy key
+;
+MSG_GUI_L_TUNNELS
+Tunnels
+;
+MSG_GUI_L_LOG
+Log
+;
+MSG_GUI_L_STATE
+State
+;
+MSG_GUI_L_IFACE
+Interface
+;
+MSG_GUI_L_ADDR
+Address
+;
+MSG_GUI_L_ENDPOINT
+Endpoint
+;
+MSG_GUI_L_HANDSHAKE
+Handshake
+;
+MSG_GUI_L_SENT
+Sent
+;
+MSG_GUI_L_RECV
+Received
+;
+MSG_GUI_L_CRYPTO
+Crypto
+;
+MSG_GUI_MENU_PROJECT
+Project
+;
+MSG_GUI_MENU_ABOUT
+About...
+;
+MSG_GUI_MENU_QUIT
+Quit
+;
+MSG_GUI_MENU_TUNNEL
+Tunnel
+;
+MSG_GUI_MENU_DELETE
+Delete...
+;
+MSG_GUI_MENU_RESCAN
+Rescan
+;
+;==========================================================================
+; Window: status texts
+;==========================================================================
+MSG_GUI_LIST_UP_FMT
+%s  [%s]
+;
+MSG_GUI_ST_NOT_CONNECTED
+Not connected
+;
+MSG_GUI_ST_OFFLINE
+Offline
+;
+MSG_GUI_ST_CONNECTED
+Connected
+;
+MSG_GUI_ST_CONNECTING
+Connecting...
+;
+MSG_GUI_IFACE_FMT
+%s (unit %u)
+;
+MSG_GUI_HS_AGO_FMT
+%u seconds ago
+;
+MSG_GUI_HS_NONE_FMT
+none yet (%u attempts)
+;
+MSG_GUI_PKTS_FMT
+%u packets, %s
+;
+;==========================================================================
+; Window: messages and requesters
+;==========================================================================
+MSG_GUI_FAILED
+That did not work (see the log).
+;
+MSG_GUI_ALREADY_UP
+%s is already connected (%s).\n
+;
+MSG_GUI_NO_SLOT
+All 16 tunnel units are in use.\n
+;
+MSG_GUI_EDIT_FAILED
+Could not start the editor %s (set the EDITOR variable).\n
+;
+MSG_GUI_NEW_TITLE
+New tunnel
+;
+MSG_GUI_NEW_PROMPT
+Name of the new tunnel:
+;
+MSG_GUI_EXISTS_FMT
+%s already exists.
+;
+MSG_GUI_TEMPLATE
+# AmiWG tunnel. Fill in the details from your VPN server and save.\n#\n# This Amiga's public key (give it to the server):\n#   %s\n\n[Interface]\nPrivateKey = %s\nAddress = 10.0.0.2/24\n# DNS = 10.0.0.1\n\n[Peer]\n# The server's public key:\nPublicKey = \nEndpoint = vpn.example.com:51820\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25\n
+;
+MSG_GUI_WRITE_FAILED
+Cannot write %s\n
+;
+MSG_GUI_NEW_DONE
+New tunnel %s. Its public key (in the clipboard):\n%s\n
+;
+MSG_GUI_NEW_INFO
+A new key pair was made. The public key for the\nserver has been copied to the clipboard:\n\n%s\n\nFill in the server's details in the editor and save.
+;
+MSG_GUI_NO_ASL
+asl.library is not available.\n
+;
+MSG_GUI_IMPORT_TITLE
+Import a WireGuard configuration
+;
+MSG_GUI_OVERWRITE_FMT
+%s already exists.\nReplace it?
+;
+MSG_GUI_REPLACE_CANCEL
+Replace|Cancel
+;
+MSG_GUI_IMPORTED
+Imported %s\n
+;
+MSG_GUI_NO_PRIVKEY
+%s has no valid PrivateKey.\n
+;
+MSG_GUI_PUBKEY
+Public key of %s:\n%s\n
+;
+MSG_GUI_PUBKEY_COPIED
+Public key of %s (copied to the clipboard):\n%s\n
+;
+MSG_GUI_DELETE_ACTIVE
+%s is connected.\nDisconnect it first.
+;
+MSG_GUI_DELETE_FMT
+Delete the tunnel %s?\nIts configuration file and keys are removed.
+;
+MSG_GUI_DELETE_CANCEL
+Delete|Cancel
+;
+MSG_GUI_DELETE_FAILED
+Cannot delete %s\n
+;
+MSG_GUI_DELETED
+Deleted %s\n
+;
+MSG_GUI_ABOUT_TITLE
+About AmiWG
+;
+MSG_GUI_ABOUT
+%s\n\nWireGuard VPN client for AmigaOS 3.x\n\nTunnels stay up when this window is closed.\n\n\"WireGuard\" is a registered trademark of Jason A. Donenfeld.
+;

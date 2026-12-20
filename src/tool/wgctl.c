@@ -1,11 +1,5 @@
 /*
- * amiwg.c - the AmiWG command.
- *
- *   AmiWG UP <conf>      bring the tunnel up (default when only a file is given)
- *   AmiWG DOWN           take it down again and undo routes and DNS
- *   AmiWG STATUS         handshake, endpoint and traffic counters
- *   AmiWG GENKEY         new key pair for a config
- *   AmiWG PUBKEY=<key>   public key of a private key
+ * wgctl.c - tunnel control shared by the Shell command and the GUI.
  *
  * UP loads the built-in wg.device (no DEVS: install), hands it the parsed
  * configuration, then uses the Roadshow interface/route/DNS API to add
@@ -18,7 +12,7 @@
 #include <exec/resident.h>
 #include <exec/io.h>
 #include <dos/dos.h>
-#include <dos/rdargs.h>
+#include <dos/exall.h>
 #include <devices/timer.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
@@ -30,10 +24,8 @@
 #include "wg_conf.h"
 #include "wg_sana2.h"
 #include "wg_bsdsocket.h"
-#include "wg_dev.h"
-#include "wg_selftest.h"
-#include "wg_amissl.h"
-#include "version.h"
+#include "wgctl.h"
+#include "locale_support.h"
 
 extern struct ExecBase *SysBase;
 extern struct DosLibrary *DOSBase;
@@ -42,10 +34,6 @@ struct Device *TimerBase;
 
 extern const unsigned char wg_device_bin[];
 extern const unsigned long wg_device_bin_size;
-
-#define TEMPLATE "CONFIG,UP/S,DOWN/S,STATUS/S,GENKEY/S,PUBKEY/K,INTERFACE/K,UNIT/K/N,NOROUTES/S,NODNS/S,WAIT/K/N,DEBUG/S,NOAMISSL/S,SELFTEST/S,BENCH/S"
-enum { A_CONFIG, A_UP, A_DOWN, A_STATUS, A_GENKEY, A_PUBKEY, A_IFACE, A_UNIT, A_NOROUTES, A_NODNS,
-       A_WAIT, A_DEBUG, A_NOAMISSL, A_SELFTEST, A_BENCH, A_COUNT };
 
 #define SEED_FILE "ENVARC:AmiWG/random.seed"
 #define MAX_STATE 4096
@@ -56,23 +44,28 @@ static struct MsgPort *TPort;
 
 /* ------------------------------------------------------------- output */
 
-static void out(const char *fmt, ...)
+static void out_shell(const char *text) { PutStr((CONST_STRPTR)text); }
+void (*WgOut)(const char *text) = out_shell;
+
+void wgctl_msg(const char *fmt, ...)
 {
-	char buf[256];
+	char buf[1024];
 	va_list ap;
 	va_start(ap, fmt);
 	wg_vsnprintf(buf, sizeof(buf), fmt, ap);
 	va_end(ap);
-	PutStr((CONST_STRPTR)buf);
+	WgOut(buf);
 }
+#define out wgctl_msg
 
-static void ip_str(char *b, u32 a) { wg_fmt_ip4(b, 16, a); }
+void wgctl_ip(char *b, u32 a) { wg_fmt_ip4(b, 16, a); }
+#define ip_str wgctl_ip
 
 static LONG sock_errno(void) { return SocketBase ? Errno() : 0; }
 
 /* ------------------------------------------------------------ entropy */
 
-static void open_timer(void)
+void wgctl_open(void)
 {
 	TPort = CreateMsgPort();
 	if (!TPort) return;
@@ -85,7 +78,7 @@ static void open_timer(void)
 	TReq = NULL;
 }
 
-static void close_timer(void)
+void wgctl_close(void)
 {
 	if (TimerBase) CloseDevice(&TReq->tr_node);
 	if (TReq) DeleteIORequest(&TReq->tr_node);
@@ -192,9 +185,7 @@ static int device_loaded(void)
 static int device_ok(void)
 {
 	int r = device_loaded();
-	if (r < 0)
-		out("AmiWG: an older wg.device is in memory and in use. Run AmiWG DOWN for\n"
-		    "       every tunnel (or reboot), then try again.\n");
+	if (r < 0) out(GS(MSG_ERR_OLD_DEVICE));
 	return r;
 }
 
@@ -206,11 +197,11 @@ static int ensure_device(void)
 	if (r < 0) return -1;
 	if (r > 0) return 0;
 	seg = loadseg_mem(wg_device_bin, (u32)wg_device_bin_size);
-	if (!seg) { out("AmiWG: cannot load wg.device (no room in T: or RAM:?)\n"); return -1; }
+	if (!seg) { out(GS(MSG_ERR_LOAD_DEVICE)); return -1; }
 	rt = find_romtag(seg);
-	if (!rt) { UnLoadSeg(seg); out("AmiWG: the built-in wg.device is damaged\n"); return -1; }
+	if (!rt) { UnLoadSeg(seg); out(GS(MSG_ERR_DEVICE_DAMAGED)); return -1; }
 	if (!InitResident(rt, seg)) UnLoadSeg(seg);
-	if (device_loaded() != 1) { out("AmiWG: wg.device did not start (out of memory?)\n"); return -1; }
+	if (device_loaded() != 1) { out(GS(MSG_ERR_DEVICE_START)); return -1; }
 	return 0;
 }
 
@@ -253,14 +244,15 @@ static LONG dev_cmd(devh *h, UWORD cmd, APTR data, ULONG len)
 	return DoIO((struct IORequest *)h->io);
 }
 
-static int get_status(ULONG unit, struct WgStatus *st)
+int wgctl_status(ULONG unit, struct WgStatus *st)
 {
 	devh h;
 	LONG r;
-	if (device_ok() != 1 || dev_open(&h, unit)) return -1;
+	if (device_loaded() != 1 || dev_open(&h, unit)) return -1;
 	r = dev_cmd(&h, WGCMD_STATUS, st, sizeof(*st));
 	dev_close(&h);
-	return r ? -1 : 0;
+	if (r || st->ws_Size < sizeof(*st)) return -1;
+	return 0;
 }
 
 /* ------------------------------------------------------------ routes */
@@ -307,10 +299,9 @@ static int route_cmd(int type, u32 dst, u32 mask, u32 gw)
 	return r < 0 ? -1 : 0;
 }
 
-/* The current default gateway, from a copy of the routing table. Also
- * learns where the stack puts the first address after the header. */
 /* The default gateway, and whether 'addr' is on a directly connected
- * network (a route without a gateway that covers it). */
+ * network (a route without a gateway that covers it). Also learns where
+ * the stack puts the first address after the header. */
 static u32 default_gateway(u32 addr, int *local)
 {
 	u8 *t, *p;
@@ -411,9 +402,66 @@ static void state_delete(const char *iface)
 	DeleteFile((STRPTR)path);
 }
 
+static int state_exists(const char *iface)
+{
+	char path[64];
+	BPTR l;
+	state_path(path, sizeof(path), iface);
+	l = Lock((STRPTR)path, ACCESS_READ);
+	if (l) UnLock(l);
+	return l != 0;
+}
+
+int wgctl_list(wgctl_tunnel *t, int max)
+{
+	BPTR dir = Lock((STRPTR)"ENV:AmiWG", ACCESS_READ);
+	struct FileInfoBlock *fib;
+	state_t *st;
+	int n = 0;
+	if (!dir) return 0;
+	fib = (struct FileInfoBlock *)AllocDosObject(DOS_FIB, NULL);
+	st = (state_t *)AllocVec(sizeof(*st), MEMF_PUBLIC);
+	if (fib && st && Examine(dir, fib)) {
+		while (n < max && ExNext(dir, fib)) {
+			char *name = (char *)fib->fib_FileName, *p, *line;
+			u32 l = wg_strlen(name);
+			if (fib->fib_DirEntryType > 0 || l < 7 || l - 6 > 15) continue;
+			if (wg_strcasecmp(name + l - 6, ".state")) continue;
+			memset(&t[n], 0, sizeof(t[n]));
+			memcpy(t[n].iface, name, l - 6);
+			if (state_load(t[n].iface, st)) continue;
+			for (line = st->text; *line; line = p) {
+				for (p = line; *p && *p != '\n'; p++) ;
+				if (*p) *p++ = 0;
+				if (!wg_strncasecmp(line, "unit ", 5)) {
+					char *q;
+					for (q = line + 5; *q >= '0' && *q <= '9'; q++) t[n].unit = t[n].unit * 10 + (ULONG)(*q - '0');
+				} else if (!wg_strncasecmp(line, "conf ", 5)) {
+					wg_strlcpy(t[n].conf, line + 5, sizeof(t[n].conf));
+				}
+			}
+			n++;
+		}
+	}
+	if (st) FreeVec(st);
+	if (fib) FreeDosObject(DOS_FIB, fib);
+	UnLock(dir);
+	return n;
+}
+
+int wgctl_free_slot(char iface[16], ULONG *unit)
+{
+	ULONG u;
+	for (u = 0; u < 16; u++) {
+		wg_snprintf(iface, 16, "wg%u", u);
+		if (!state_exists(iface)) { *unit = u; return 0; }
+	}
+	return -1;
+}
+
 /* ------------------------------------------------------------- helpers */
 
-static int read_file(const char *name, char **buf, u32 *len)
+int wgctl_read_file(const char *name, char **buf, u32 *len)
 {
 	BPTR fh = Open((STRPTR)name, MODE_OLDFILE);
 	LONG n;
@@ -422,7 +470,7 @@ static int read_file(const char *name, char **buf, u32 *len)
 	if (!*buf) { Close(fh); return -1; }
 	n = Read(fh, *buf, 65535);
 	Close(fh);
-	if (n < 0) { FreeVec(*buf); return -1; }
+	if (n < 0) { FreeVec(*buf); *buf = NULL; return -1; }
 	(*buf)[n] = 0;
 	*len = (u32)n;
 	return 0;
@@ -445,7 +493,7 @@ static int open_stack(void)
 	ULONG ifapi, rtapi;
 	SocketBase = OpenLibrary((STRPTR)"bsdsocket.library", 4);
 	if (!SocketBase) {
-		out("AmiWG: no bsdsocket.library: start the TCP/IP stack first\n");
+		out(GS(MSG_ERR_NO_STACK));
 		return -1;
 	}
 	ifapi = have_api(SBTC_HAVE_INTERFACE_API);
@@ -453,12 +501,7 @@ static int open_stack(void)
 	HaveDNS = have_api(SBTC_HAVE_DNS_API) != 0;
 	if (!ifapi || !rtapi) {
 		const char *id = SocketBase->lib_IdString ? (const char *)SocketBase->lib_IdString : "?";
-		out("AmiWG: the TCP/IP stack has no %s API (Roadshow has).\n"
-		    "       bsdsocket.library %u.%u: %s\n"
-		    "       If that is UAE's emulated bsdsocket, turn it off in the emulator\n"
-		    "       and start Roadshow instead.\n",
-		    !ifapi ? (!rtapi ? "interface or route" : "interface") : "route",
-		    (u32)SocketBase->lib_Version, (u32)SocketBase->lib_Revision, id);
+		out(GS(MSG_ERR_NOT_ROADSHOW), (u32)SocketBase->lib_Version, (u32)SocketBase->lib_Revision, id);
 		CloseLibrary(SocketBase);
 		SocketBase = NULL;
 		return -1;
@@ -481,45 +524,55 @@ static u32 peer_address(const wg_config *c)
 	return p;
 }
 
-static void fmt_bytes(char *b, u32 size, u32 hi, u32 lo)
+void wgctl_fmt_bytes(char *b, u32 size, u32 hi, u32 lo)
 {
 	if (hi || lo >= 100u * 1024u * 1024u)
 		wg_snprintf(b, size, "%u MB", (hi << 12) | (lo >> 20));
 	else if (lo >= 100u * 1024u)
 		wg_snprintf(b, size, "%u KB", lo >> 10);
 	else
-		wg_snprintf(b, size, "%u bytes", lo);
+		wg_snprintf(b, size, GS(MSG_BYTES_FMT), lo);
+}
+
+/* Full path of a file, for the state file (the GUI matches on it). */
+static void full_path(const char *name, char *buf, u32 size)
+{
+	BPTR l = Lock((STRPTR)name, ACCESS_READ);
+	wg_strlcpy(buf, name, size);
+	if (l) {
+		if (!NameFromLock(l, (STRPTR)buf, (LONG)size)) wg_strlcpy(buf, name, size);
+		UnLock(l);
+	}
 }
 
 /* ---------------------------------------------------------------- UP */
 
-static LONG cmd_up(const char *conf, const char *iface, ULONG unit, int noroutes, int nodns,
-                   ULONG wait, int debug, int noamissl)
+LONG wgctl_up(const char *conf, const char *iface, ULONG unit, ULONG flags, ULONG wait)
 {
 	struct WgConfigure *wc = NULL;
 	wg_config *c;
 	state_t *st = NULL;
-	char *text = NULL, err[160], a[16], b[16], m[16], devname[] = WG_DEVNAME;
+	char *text = NULL, err[160], a[16], b[16], m[16], devname[] = WG_DEVNAME, path[256];
 	u32 len, peer, epaddr = 0, gw = 0;
 	struct TagItem tags[8];
 	devh h = { NULL, NULL };
 	LONG rc = RETURN_FAIL;
 	int i, have_dev = 0, iface_added = 0;
 
-	if (!conf) { out("AmiWG: UP needs a configuration file\n"); return RETURN_FAIL; }
-	if (read_file(conf, &text, &len)) { out("AmiWG: cannot read %s\n", conf); return RETURN_FAIL; }
+	if (!conf) { out(GS(MSG_ERR_UP_NEEDS_FILE)); return RETURN_FAIL; }
+	if (wgctl_read_file(conf, &text, &len)) { out(GS(MSG_ERR_CANNOT_READ), conf); return RETURN_FAIL; }
 	wc = (struct WgConfigure *)AllocVec(sizeof(*wc), MEMF_PUBLIC | MEMF_CLEAR);
 	st = (state_t *)AllocVec(sizeof(*st), MEMF_PUBLIC | MEMF_CLEAR);
-	if (!wc || !st) { out("AmiWG: out of memory\n"); goto done; }
+	if (!wc || !st) { out(GS(MSG_ERR_NO_MEMORY)); goto done; }
 	c = &wc->wc_Config;
 	if (wg_conf_parse(c, text, len, err, sizeof(err))) {
-		out("AmiWG: %s: %s\n", conf, err);
+		out(GS(MSG_ERR_CONF_FMT), conf, err);
 		goto done;
 	}
 	wg_wipe(text, len);
 
 	if (state_load(iface, st) == 0) {
-		out("AmiWG: %s is already up (AmiWG DOWN first)\n", iface);
+		out(GS(MSG_ERR_ALREADY_UP), iface);
 		goto done;
 	}
 	st->len = 0;
@@ -529,7 +582,7 @@ static LONG cmd_up(const char *conf, const char *iface, ULONG unit, int noroutes
 	if (wg_parse_ip4(c->endpoint_host, &epaddr)) {
 		struct hostent *he = gethostbyname((STRPTR)c->endpoint_host);
 		if (!he || !he->h_addr_list[0]) {
-			out("AmiWG: cannot resolve %s\n", c->endpoint_host);
+			out(GS(MSG_ERR_RESOLVE), c->endpoint_host);
 			goto done;
 		}
 		epaddr = wg_be32((u8 *)he->h_addr_list[0]);
@@ -538,28 +591,30 @@ static LONG cmd_up(const char *conf, const char *iface, ULONG unit, int noroutes
 
 	gather_entropy();
 	if (ensure_device()) goto done;
-	if (dev_open(&h, unit)) { out("AmiWG: cannot open wg.device unit %u\n", unit); goto done; }
+	if (dev_open(&h, unit)) { out(GS(MSG_ERR_OPEN_UNIT), unit); goto done; }
 	have_dev = 1;
 
 	wc->wc_Size = sizeof(*wc);
-	wc->wc_Flags = (debug ? WGF_DEBUG : 0) | (noamissl ? WGF_NOAMISSL : 0);
+	wc->wc_Flags = ((flags & WGUP_DEBUG) ? WGF_DEBUG : 0) | ((flags & WGUP_NOAMISSL) ? WGF_NOAMISSL : 0);
 	wc->wc_EndpointAddr = epaddr;
 	wc->wc_PeerAddr = peer;
 	wg_rand_bytes(&Rng, wc->wc_Entropy, sizeof(wc->wc_Entropy));
 	if (dev_cmd(&h, WGCMD_CONFIGURE, wc, sizeof(*wc))) {
-		out("AmiWG: %s\n", wc->wc_Error[0] ? wc->wc_Error : "wg.device refused the configuration");
+		out(GS(MSG_ERR_DEVICE_FMT), wc->wc_Error[0] ? wc->wc_Error : GS(MSG_ERR_DEVICE_REFUSED));
 		goto done;
 	}
 	wg_wipe(c->priv, 32);
 	wg_wipe(c->psk, 32);
 	st_add(st, "unit %u\n", unit);
+	full_path(conf, path, sizeof(path));
+	st_add(st, "conf %s\n", path);
 
 	/* The interface. */
 	tags[0].ti_Tag = IFA_PointToPoint;      tags[0].ti_Data = TRUE;
 	tags[1].ti_Tag = IFA_RequiresInitDelay; tags[1].ti_Data = FALSE;
 	tags[2].ti_Tag = TAG_DONE;
 	if (AddInterfaceTagList((STRPTR)iface, (STRPTR)devname, (LONG)unit, tags) != 0 && sock_errno() != B_EEXIST) {
-		out("AmiWG: Roadshow did not add interface %s (error %d)\n", iface, (s32)sock_errno());
+		out(GS(MSG_ERR_ADD_IFACE), iface, (s32)sock_errno());
 		goto done;
 	}
 	iface_added = 1;
@@ -572,15 +627,16 @@ static LONG cmd_up(const char *conf, const char *iface, ULONG unit, int noroutes
 	tags[3].ti_Tag = IFC_State;              tags[3].ti_Data = SM_Online;
 	tags[4].ti_Tag = TAG_DONE;
 	if (ConfigureInterfaceTagList((STRPTR)iface, tags) != 0) {
-		out("AmiWG: Roadshow did not configure %s (error %d)\n", iface, (s32)sock_errno());
+		out(GS(MSG_ERR_CONFIG_IFACE), iface, (s32)sock_errno());
 		goto done;
 	}
-	out("%s: %s -> %s, peer %s:%u\n", iface, a, b, c->endpoint_host, (u32)c->endpoint_port);
+	out(GS(MSG_UP_INFO), iface, a, b, c->endpoint_host, (u32)c->endpoint_port);
 
 	/* Routes for AllowedIPs. A route covering the endpoint itself would
-	 * pull the tunnel's own packets into the tunnel: the endpoint keeps
-	 * a host route through the old default gateway. */
-	if (!noroutes) {
+	 * pull the tunnel's own packets into the tunnel: unless the endpoint
+	 * is on a directly connected network, it keeps a host route through
+	 * the old default gateway. */
+	if (!(flags & WGUP_NOROUTES)) {
 		int covers_ep = 0;
 		for (i = 0; i < c->nallowed; i++)
 			if ((epaddr & c->allowed[i].mask) == c->allowed[i].net) covers_ep = 1;
@@ -593,19 +649,20 @@ static LONG cmd_up(const char *conf, const char *iface, ULONG unit, int noroutes
 				ip_str(a, epaddr);
 				ip_str(b, gw);
 				if (route_cmd(RTM_ADD, epaddr, 0xffffffffu, gw) == 0) st_add(st, "route %s 255.255.255.255 %s\n", a, b);
-				else out("AmiWG: warning: no host route to %s via %s (error %d)\n", a, b, (s32)sock_errno());
+				else out(GS(MSG_WARN_HOST_ROUTE), a, b, (s32)sock_errno());
 			} else {
-				out("AmiWG: warning: no default gateway found; the endpoint must be on the local network\n");
+				out(GS(MSG_WARN_NO_GATEWAY));
 			}
 		}
 		for (i = 0; i < c->nallowed; i++) {
 			u32 net = c->allowed[i].net, mask = c->allowed[i].mask;
 			if (mask == 0) {
 				/* Everything: two halves beat the default route without replacing it. */
-				if (route_cmd(RTM_ADD, 0x00000000u, 0x80000000u, peer) == 0) st_add(st, "route 0.0.0.0 128.0.0.0 %s\n", (ip_str(b, peer), b));
-				else out("AmiWG: warning: route 0.0.0.0/1 failed (error %d)\n", (s32)sock_errno());
+				ip_str(b, peer);
+				if (route_cmd(RTM_ADD, 0x00000000u, 0x80000000u, peer) == 0) st_add(st, "route 0.0.0.0 128.0.0.0 %s\n", b);
+				else out(GS(MSG_WARN_ROUTE), "0.0.0.0", "128.0.0.0", (s32)sock_errno());
 				if (route_cmd(RTM_ADD, 0x80000000u, 0x80000000u, peer) == 0) st_add(st, "route 128.0.0.0 128.0.0.0 %s\n", b);
-				else out("AmiWG: warning: route 128.0.0.0/1 failed (error %d)\n", (s32)sock_errno());
+				else out(GS(MSG_WARN_ROUTE), "128.0.0.0", "128.0.0.0", (s32)sock_errno());
 				continue;
 			}
 			if (net == peer && mask == 0xffffffffu) continue;    /* the interface route */
@@ -613,16 +670,16 @@ static LONG cmd_up(const char *conf, const char *iface, ULONG unit, int noroutes
 			ip_str(m, mask);
 			ip_str(b, peer);
 			if (route_cmd(RTM_ADD, net, mask, peer) == 0) st_add(st, "route %s %s %s\n", a, m, b);
-			else out("AmiWG: warning: route %s/%s failed (error %d)\n", a, m, (s32)sock_errno());
+			else out(GS(MSG_WARN_ROUTE), a, m, (s32)sock_errno());
 		}
 	}
-	if (!nodns && HaveDNS) {
+	if (!(flags & WGUP_NODNS) && HaveDNS) {
 		for (i = 0; i < c->ndns; i++) {
 			ip_str(a, c->dns[i]);
 			if (AddDomainNameServer((STRPTR)a) == 0) st_add(st, "dns %s\n", a);
 		}
 	}
-	if (c->ignored_v6) out("(IPv6 entries in the configuration are ignored)\n");
+	if (c->ignored_v6) out(GS(MSG_IPV6_IGNORED));
 	state_save(iface, st);
 	dev_close(&h);
 	have_dev = 0;
@@ -634,16 +691,15 @@ static LONG cmd_up(const char *conf, const char *iface, ULONG unit, int noroutes
 		ULONG ticks = wait * 5;
 		while (ticks--) {
 			if (SetSignal(0, SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) break;
-			if (get_status(unit, &ws) == 0 && ws.ws_Handshakes) {
-				out("Connected: handshake with the peer completed.\n");
-				out("Data packets encrypted by: %s\n", ws.ws_Crypto);
+			if (wgctl_status(unit, &ws) == 0 && ws.ws_Handshakes) {
+				out(GS(MSG_CONNECTED));
+				out(GS(MSG_CRYPTO_USED), ws.ws_Crypto);
 				goto done;
 			}
 			Delay(10);
 		}
-		if (get_status(unit, &ws) == 0)
-			out("No handshake yet%s%s; wg.device keeps trying in the background.\n",
-			    ws.ws_LastMessage[0] ? ": " : "", ws.ws_LastMessage);
+		if (wgctl_status(unit, &ws) == 0)
+			out(GS(MSG_NO_HANDSHAKE_YET), ws.ws_LastMessage[0] ? ": " : "", ws.ws_LastMessage);
 		rc = RETURN_WARN;
 	}
 
@@ -662,13 +718,13 @@ done:
 	close_stack();
 	if (wc) { wg_wipe(wc, sizeof(*wc)); FreeVec(wc); }
 	if (st) FreeVec(st);
-	if (text) FreeVec(text);
+	if (text) { wg_wipe(text, len); FreeVec(text); }
 	return rc;
 }
 
 /* --------------------------------------------------------------- DOWN */
 
-static LONG cmd_down(const char *iface)
+LONG wgctl_down(const char *iface)
 {
 	state_t *st = (state_t *)AllocVec(sizeof(state_t), MEMF_PUBLIC | MEMF_CLEAR);
 	struct TagItem tags[2];
@@ -678,7 +734,7 @@ static LONG cmd_down(const char *iface)
 
 	if (!st) return RETURN_FAIL;
 	if (state_load(iface, st)) {
-		out("AmiWG: %s is not up\n", iface);
+		out(GS(MSG_ERR_NOT_UP), iface);
 		FreeVec(st);
 		return RETURN_WARN;
 	}
@@ -689,15 +745,12 @@ static LONG cmd_down(const char *iface)
 		char *w[4];
 		int n = 0;
 		u32 v[3];
-		line = NULL;
-		/* find the last line */
 		while (st->len && (st->text[st->len - 1] == '\n' || st->text[st->len - 1] == 0)) st->text[--st->len] = 0;
 		if (!st->len) break;
 		next = st->text + st->len;
 		while (next > st->text && next[-1] != '\n') next--;
 		line = next;
 		st->len = (u32)(line - st->text);
-		/* split */
 		while (*line && n < 4) {
 			while (*line == ' ') line++;
 			if (!*line) break;
@@ -726,211 +779,56 @@ static LONG cmd_down(const char *iface)
 		dev_close(&h);
 	}
 	if (!RemoveInterface((STRPTR)iface, TRUE))
-		out("AmiWG: %s is offline; Roadshow kept the interface (error %d)\n", iface, (s32)sock_errno());
+		out(GS(MSG_WARN_IFACE_KEPT), iface, (s32)sock_errno());
 	state_delete(iface);
 	close_stack();
 	FreeVec(st);
-	out("%s is down.\n", iface);
-	return RETURN_OK;
-}
-
-/* ------------------------------------------------------------- STATUS */
-
-static LONG cmd_status(const char *iface, ULONG unit)
-{
-	struct WgStatus ws;
-	char a[16], tx[24], rx[24];
-	if (get_status(unit, &ws) || !ws.ws_Configured) {
-		out("%s: not running\n", iface);
-		return RETURN_WARN;
-	}
-	ip_str(a, ws.ws_Address);
-	out("%s (wg.device unit %u): %s, address %s\n", iface, unit,
-	    ws.ws_Online ? (ws.ws_Up ? "up" : "online, no session") : "offline", a);
-	ip_str(a, ws.ws_EndpointAddr);
-	out("  endpoint   %s:%u", a, (u32)ws.ws_EndpointPort);
-	if (ws.ws_ListenPort) out(", local port %u", (u32)ws.ws_ListenPort);
-	out("\n");
-	if (ws.ws_HandshakeAge != 0xffffffffu)
-		out("  handshake  %u seconds ago (%u so far)\n", ws.ws_HandshakeAge, ws.ws_Handshakes);
-	else
-		out("  handshake  none yet (%u attempts)\n", ws.ws_Attempts);
-	fmt_bytes(tx, sizeof(tx), ws.ws_TxBytesHi, ws.ws_TxBytesLo);
-	fmt_bytes(rx, sizeof(rx), ws.ws_RxBytesHi, ws.ws_RxBytesLo);
-	out("  sent       %u packets, %s\n", ws.ws_TxPackets, tx);
-	out("  received   %u packets, %s\n", ws.ws_RxPackets, rx);
-	if (ws.ws_Dropped || ws.ws_NotAllowed || ws.ws_NoReadRequest)
-		out("  dropped    %u bad, %u outside AllowedIPs, %u with no read queued\n",
-		    ws.ws_Dropped, ws.ws_NotAllowed, ws.ws_NoReadRequest);
-	out("  crypto     %s\n", ws.ws_Crypto);
-	if (ws.ws_LastMessage[0]) out("  last       %s\n", ws.ws_LastMessage);
+	out(GS(MSG_IS_DOWN), iface);
 	return RETURN_OK;
 }
 
 /* ---------------------------------------------------------------- keys */
 
-static LONG cmd_genkey(void)
+void wgctl_newkey(char priv_b64[45], char pub_b64[45])
 {
 	u8 priv[32], pub[32];
-	char b64[45];
 	gather_entropy();
 	wg_rand_bytes(&Rng, priv, 32);
 	wg_clamp(priv);
 	wg_x25519_base(pub, priv);
-	wg_b64_encode_key(priv, b64);
-	out("PrivateKey = %s\n", b64);
-	wg_b64_encode_key(pub, b64);
-	out("PublicKey  = %s\n", b64);
+	wg_b64_encode_key(priv, priv_b64);
+	wg_b64_encode_key(pub, pub_b64);
 	wg_wipe(priv, sizeof(priv));
-	return RETURN_OK;
 }
 
-static LONG cmd_pubkey(const char *key)
+int wgctl_pubkey(const char *key, char pub_b64[45])
 {
 	u8 priv[32], pub[32];
-	char b64[45];
-	if (wg_b64_decode_key(key, priv)) { out("AmiWG: not a valid key\n"); return RETURN_FAIL; }
+	if (wg_b64_decode_key(key, priv)) return -1;
 	wg_x25519_base(pub, priv);
-	wg_b64_encode_key(pub, b64);
-	out("%s\n", b64);
+	wg_b64_encode_key(pub, pub_b64);
 	wg_wipe(priv, sizeof(priv));
-	return RETURN_OK;
+	return 0;
 }
 
-/* --------------------------------------------------- selftest / bench */
-
-static LONG cmd_selftest(void)
+int wgctl_conf_pubkey(const char *path, char pub[45])
 {
-	char err[128];
-	out("Running the crypto and protocol self-test...\n");
-	if (wg_selftest(err, sizeof(err))) {
-		out("FAILED: %s\n", err);
-		return RETURN_FAIL;
+	char *text, *p, *line;
+	u32 len;
+	int rc = -1;
+	if (wgctl_read_file(path, &text, &len)) return -1;
+	for (line = text; *line && rc; line = p) {
+		char *q;
+		for (p = line; *p && *p != '\n'; p++) ;
+		if (*p) *p++ = 0;
+		while (*line == ' ' || *line == '\t') line++;
+		if (wg_strncasecmp(line, "PrivateKey", 10)) continue;
+		for (q = line + 10; *q == ' ' || *q == '\t'; q++) ;
+		if (*q != '=') continue;
+		for (q++; *q == ' ' || *q == '\t'; q++) ;
+		rc = wgctl_pubkey(q, pub);
 	}
-	out("All passed.\n");
-	return RETURN_OK;
-}
-
-static ULONG EFreq;
-
-static ULONG elapsed_ms(const struct EClockVal *a, const struct EClockVal *b)
-{
-	ULONG d = b->ev_lo - a->ev_lo;
-	ULONG per_ms = EFreq / 1000;
-	return per_ms ? d / per_ms : 0;
-}
-
-static LONG cmd_bench(void)
-{
-	struct EClockVal t0, t1;
-	static u8 buf[1436];
-	u8 key[32], k[32], p[32], r[32];
-	ULONG ms, n, kbs;
-	int i, pass;
-	wg_amissl ssl;
-
-	if (!TimerBase) { out("AmiWG: no timer.device\n"); return RETURN_FAIL; }
-	EFreq = ReadEClock(&t0);
-	for (i = 0; i < 32; i++) { key[i] = (u8)i; k[i] = (u8)(i * 3); p[i] = (u8)(i + 9); }
-	p[31] &= 127;
-
-	out("X25519 (4 per handshake): ");
-	Forbid();
-	ReadEClock(&t0);
-	for (i = 0; i < 4; i++) wg_x25519(r, k, p);
-	ReadEClock(&t1);
-	Permit();
-	ms = elapsed_ms(&t0, &t1);
-	out("%u ms each, about %u ms per handshake\n", ms / 4, ms);
-
-	out("ChaCha20-Poly1305, 1420-byte packets\n");
-	memset(buf, 0x5a, sizeof(buf));
-	for (pass = 0; pass < 2; pass++) {
-		if (pass == 1) {
-			int why = wg_amissl_open(&ssl);
-			if (why) { out("  AmiSSL:   not used: %s\n", wg_amissl_why(why)); break; }
-			out("  AmiSSL:   ");
-		} else {
-			out("  built-in: ");
-		}
-		n = 0;
-		ReadEClock(&t0);
-		do {
-			for (i = 0; i < 8; i++) {
-				if (pass) wg_amissl_seal(&ssl, buf, buf, 1420, n + (ULONG)i, key);
-				else wg_aead_encrypt(buf, buf, 1420, NULL, 0, n + (ULONG)i, key);
-			}
-			n += 8;
-			ReadEClock(&t1);
-			ms = elapsed_ms(&t0, &t1);
-		} while (ms < 2000);
-		kbs = ms ? (n * 1420u / ms) * 1000u / 1024u : 0;
-		out("%u KB/s (%u packets in %u ms)%s%s\n", kbs, n, ms, pass ? ", " : "", pass ? ssl.version : "");
-		if (pass) wg_amissl_close(&ssl);
-	}
-
-	out("BLAKE2s: ");
-	n = 0;
-	ReadEClock(&t0);
-	do {
-		for (i = 0; i < 8; i++) wg_blake2s(r, 32, NULL, 0, buf, 1420);
-		n += 8;
-		ReadEClock(&t1);
-		ms = elapsed_ms(&t0, &t1);
-	} while (ms < 1000);
-	out("%u KB/s\n", ms ? (n * 1420u / ms) * 1000u / 1024u : 0);
-	return RETURN_OK;
-}
-
-/* ---------------------------------------------------------------- main */
-
-LONG amiwg_main(void)
-{
-	LONG args[A_COUNT];
-	struct RDArgs *rd;
-	const char *iface;
-	ULONG unit, wait;
-	LONG rc = RETURN_FAIL;
-	int i;
-
-	for (i = 0; i < A_COUNT; i++) args[i] = 0;
-	rd = ReadArgs((STRPTR)TEMPLATE, args, NULL);
-	if (!rd) {
-		PrintFault(IoErr(), (STRPTR)"AmiWG");
-		out("Usage: AmiWG UP <file.conf> | DOWN | STATUS | GENKEY | PUBKEY=<key>\n");
-		return RETURN_FAIL;
-	}
-	iface = args[A_IFACE] ? (const char *)args[A_IFACE] : "wg0";
-	unit = args[A_UNIT] ? *(ULONG *)args[A_UNIT] : 0;
-	wait = args[A_WAIT] ? *(ULONG *)args[A_WAIT] : 10;
-	if (wg_strlen(iface) > 15) {
-		out("AmiWG: interface names are at most 15 characters\n");
-		FreeArgs(rd);
-		return RETURN_FAIL;
-	}
-	open_timer();
-
-	if (args[A_SELFTEST]) rc = cmd_selftest();
-	else if (args[A_BENCH]) rc = cmd_bench();
-	else if (args[A_GENKEY]) rc = cmd_genkey();
-	else if (args[A_PUBKEY]) rc = cmd_pubkey((const char *)args[A_PUBKEY]);
-	else if (args[A_DOWN]) rc = cmd_down(iface);
-	else if (args[A_STATUS]) rc = cmd_status(iface, unit);
-	else if (args[A_UP] || args[A_CONFIG])
-		rc = cmd_up((const char *)args[A_CONFIG], iface, unit, args[A_NOROUTES] != 0,
-		            args[A_NODNS] != 0, wait, args[A_DEBUG] != 0, args[A_NOAMISSL] != 0);
-	else {
-		out("%s\n", AMIWG_VERSTRING + 6);
-		out("Usage: AmiWG UP <file.conf> [INTERFACE=wg0] [UNIT=0] [NOROUTES] [NODNS] [WAIT=10] [DEBUG]\n"
-		    "                [NOAMISSL]\n"
-		    "       AmiWG DOWN [INTERFACE=wg0]\n"
-		    "       AmiWG STATUS [INTERFACE=wg0] [UNIT=0]\n"
-		    "       AmiWG GENKEY\n"
-		    "       AmiWG PUBKEY=<private key>\n"
-		    "       AmiWG SELFTEST | BENCH\n");
-		rc = RETURN_OK;
-	}
-	close_timer();
-	FreeArgs(rd);
+	wg_wipe(text, len);
+	FreeVec(text);
 	return rc;
 }

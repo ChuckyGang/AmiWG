@@ -46,9 +46,40 @@ tool_obj := $(patsubst src/%.c,obj/%.o,$(tool_c))
 program_objects := obj/gcc8_c_support.o obj/gcc8_a_support.o $(tool_obj) $(core_obj) \
                    obj/amiga/amiga_memcmp.o obj/amiga/wg_amissl.o obj/devblob.o
 
-.PHONY: all clean linux test FORCE
+.PHONY: all clean linux test FORCE catalog-template catalog-update catalog-check catalog
 
-all: $(device) $(program)
+all: $(device) $(program) $(program).info
+
+$(program).info: support/make_icon.py
+	@python3 support/make_icon.py $@
+
+# --- Localization: catalogs/AmiWG.cd is the single source of truth ------
+CD_FILE   := catalogs/AmiWG.cd
+STRINGS_H := src/tool/amiwg_strings.h
+GENCAT    := support/gencat.py
+LANG ?= deutsch
+
+$(STRINGS_H): $(CD_FILE) $(GENCAT)
+	$(info Generating $@ from $<)
+	@python3 $(GENCAT) header $< $@
+
+$(tool_obj): $(STRINGS_H) src/tool/wgctl.h src/tool/locale_support.h src/amiga/wg_dev.h
+
+# make catalog-template LANG=deutsch   -> catalogs/deutsch.ct to translate
+catalog-template: $(CD_FILE)
+	@python3 $(GENCAT) ct $(CD_FILE) catalogs/$(LANG).ct $(LANG)
+# make catalog-update LANG=deutsch     -> add new strings to an existing .ct
+catalog-update: $(CD_FILE)
+	@python3 $(GENCAT) update $(CD_FILE) catalogs/$(LANG).ct catalogs/$(LANG).ct.new
+	@mv catalogs/$(LANG).ct.new catalogs/$(LANG).ct
+# make catalog-check LANG=deutsch      -> untranslated strings, placeholder mistakes
+catalog-check: $(CD_FILE)
+	@python3 $(GENCAT) check $(CD_FILE) catalogs/$(LANG).ct
+# make catalog LANG=deutsch            -> catalogs/deutsch/AmiWG.catalog
+#   (install as LOCALE:Catalogs/deutsch/AmiWG.catalog)
+catalog: $(CD_FILE)
+	@mkdir -p catalogs/$(LANG)
+	@python3 $(GENCAT) catalog $(CD_FILE) catalogs/$(LANG).ct catalogs/$(LANG)/AmiWG.catalog
 
 obj/tool/%.o: src/tool/%.c
 	$(info Compiling $<)

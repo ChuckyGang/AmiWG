@@ -149,6 +149,37 @@ static void log_line(const char *s, u32 n)
 	                           GTLV_Top, (ULONG)(NLog > 0 ? NLog - 1 : 0), TAG_DONE);
 }
 
+static WORD LogPixW;            /* text width of the log, 0 = no wrapping */
+
+/* One line of text, word-wrapped to the log's width; continuation lines
+ * are indented. */
+static void log_wrapped(const char *p, u32 n)
+{
+	struct TextExtent te;
+	char buf[260];
+	int first = 1;
+	if (!LogPixW || !Win) { log_line(p, n); return; }
+	while (n) {
+		const char *src = p;
+		u32 avail = n, fit, ind = first ? 0 : 2;
+		WORD room = LogPixW - (ind ? TextLength(Win->RPort, (STRPTR)"  ", 2) : 0);
+		fit = TextFit(Win->RPort, (STRPTR)src, avail > 250 ? 250 : avail, &te, NULL, 1, room, 32767);
+		if (fit == 0) fit = 1;
+		if (fit < avail) {
+			u32 k = fit;
+			while (k > fit / 2 && src[k] != ' ') k--;
+			if (k > fit / 2) fit = k;
+		}
+		memcpy(buf, "  ", ind);
+		memcpy(buf + ind, src, fit);
+		log_line(buf, ind + fit);
+		p += fit;
+		n -= fit;
+		while (n && *p == ' ') { p++; n--; }
+		first = 0;
+	}
+}
+
 /* WgOut for the GUI: every message goes to the log, line by line; the
  * last one is kept for an error requester. */
 static void gui_out(const char *text)
@@ -157,7 +188,7 @@ static void gui_out(const char *text)
 	wg_strlcpy(LastError, text, sizeof(LastError));
 	while (*p) {
 		for (e = p; *e && *e != '\n'; e++) ;
-		log_line(p, (u32)(e - p));
+		log_wrapped(p, (u32)(e - p));
 		p = *e ? e + 1 : e;
 	}
 }
@@ -871,6 +902,7 @@ static int open_window(void)
 	t[10].ti_Tag = TAG_DONE;
 	Win = OpenWindowTagList(NULL, t);
 	if (!Win) return -1;
+	LogPixW = w - 28;           /* minus the scroller and the frame */
 	SetMenuStrip(Win, Menus);
 	GT_RefreshWindow(Win, NULL);
 	return 0;

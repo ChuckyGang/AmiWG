@@ -14,7 +14,8 @@ Requirements: AmigaOS 3.x, a 68020 or better (68040/68060 recommended), and
 a TCP/IP stack. Automatic setup needs Roadshow; wg.device itself works with
 any SANA-II stack. AmiSSL 5.1+ is used for the data packets when installed.
 
-**Download:** [AmiWG-PROTO.lha](https://github.com/ChuckyGang/AmiWG/releases/download/proto/AmiWG-PROTO.lha),
+**Download:** `AmiWG-PROTO.lha`, under **Releases** on the
+[project page](https://github.com/ChuckyGang/AmiWG),
 built automatically from the newest commit. Prototype: tested on an A1200
 with a 68060 (Warp 1260) and Roadshow 1.15, against the Linux kernel's
 WireGuard, including a full tunnel with DNS. About 400-470 KB/s through

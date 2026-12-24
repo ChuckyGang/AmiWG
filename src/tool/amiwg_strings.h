@@ -247,6 +247,6 @@ const char *const DPStringDefaults[MSG_COUNT] = {
     /* 112 MSG_GUI_DELETE_FAILED */ "Cannot delete %s\n",
     /* 113 MSG_GUI_DELETED */ "Deleted %s\n",
     /* 114 MSG_GUI_ABOUT_TITLE */ "About AmiWG",
-    /* 115 MSG_GUI_ABOUT */ "%s\n\nWireGuard VPN client for AmigaOS 3.x\n\nTunnels stay up when this window is closed.\n\n\"WireGuard\" is a registered trademark of Jason A. Donenfeld.",
+    /* 115 MSG_GUI_ABOUT */ "%s\n\nWireGuard VPN client for AmigaOS 3.x\n\nTunnels stay up when this window is closed.\n\nhttps://github.com/ChuckyGang/AmiWG\n\n\"WireGuard\" is a registered trademark of Jason A. Donenfeld.",
 };
 #endif /* DPSTRINGS_DEFINE_TABLE */

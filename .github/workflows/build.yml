@@ -13,6 +13,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install Pillow (for the icon)
+        run: pip install pillow -q
+
       # Bartman's m68k-amiga-elf-gcc + elf2hunk, fetched from the VS Code
       # extension's .vsix.
       - name: Cache Bartman toolchain

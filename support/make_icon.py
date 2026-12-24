@@ -1,127 +1,88 @@
 #!/usr/bin/env python3
 """
-Make out/AmiWG.info: a Workbench tool icon (2 bitplanes, the standard
-4-colour Workbench palette) with AmiWG's tooltypes, all disabled in
-parentheses so users can switch them on in the Information window.
+Make the program's Workbench icon: a GlowIcon in colour, with a 4-colour
+picture for systems that do not know GlowIcons.
 
-The picture (a padlock over a network line) is drawn here, no source image.
+  make_icon.py <output.info> [--image <name>] [--stack <bytes>]
+               [--project <default tool>] [--tooltypes <tooltype>...]
 
-Usage: python3 support/make_icon.py [output]
+The pictures are support/<name>.png and support/<name>_sel.png (selected);
+the name is "icon" unless --image says otherwise.  With --project it is a
+project icon that starts the default tool.
 """
-import os
-import struct
-import sys
+import argparse, os, struct
+from PIL import Image
 
-W, H = 40, 36
-DEPTH = 2
-WPL = (W + 15) // 16
-# 0 = grey (background), 1 = black, 2 = white, 3 = blue
-
-TOOLTYPES = [
-    "(TUNNELS=ENVARC:AmiWG/Tunnels)",
-    "(CONFIG=ENVARC:AmiWG/Tunnels/home.conf)",
-    "(NOWINDOW)",
-    "(DONOTWAIT)",
-    "(DEBUG)",
-    "(NOAMISSL)",
-]
+HERE = os.path.dirname(os.path.abspath(__file__))
+WB = ((170, 170, 170), (0, 0, 0), (255, 255, 255), (102, 136, 187))   # the four Workbench colours
 
 
-def draw():
-    g = [[0] * W for _ in range(H)]
+def planar(im):
+    """struct Image and its two bitplanes, in the Workbench colours."""
+    w, h = im.size
+    px, words, planes = im.load(), (w + 15) // 16, [bytearray(), bytearray()]
 
-    def px(x, y, c):
-        if 0 <= x < W and 0 <= y < H:
-            g[y][x] = c
-
-    def rect(x0, y0, x1, y1, c):
-        for y in range(y0, y1 + 1):
-            for x in range(x0, x1 + 1):
-                px(x, y, c)
-
-    # network line behind the lock
-    rect(1, 24, 38, 25, 1)
-    rect(1, 22, 3, 27, 3)
-    rect(36, 22, 38, 27, 3)
-
-    # shackle: a thick arch
-    cx, top = 20, 3
-    for y in range(top, 17):
-        for x in range(9, 31):
-            dx = (x - cx + 0.5) / 9.5
-            dy = (y - (top + 9)) / 9.0
-            r = dx * dx + dy * dy if y < top + 9 else dx * dx
-            if 0.55 <= r <= 1.0:
-                px(x, y, 1)
-    # body
-    rect(7, 15, 32, 33, 1)
-    rect(8, 16, 31, 32, 3)
-    rect(8, 16, 31, 17, 2)            # highlight
-    # keyhole
-    rect(18, 21, 21, 24, 1)
-    rect(19, 25, 20, 29, 1)
-    return g
+    def near(p):
+        return 0 if p[3] < 128 else min(range(4), key=lambda i: sum((a - b) ** 2 for a, b in zip(p, WB[i])))
+    for y in range(h):
+        row = [near(px[x, y]) for x in range(w)] + [0] * 16
+        for n in (0, 1):
+            for k in range(words):
+                planes[n] += struct.pack('>H', sum(((row[k * 16 + b] >> n) & 1) << (15 - b) for b in range(16)))
+    return struct.pack('>hhhhhIBBI', 0, 0, w, h, 2, 1, 3, 0, 0) + bytes(planes[0] + planes[1])
 
 
-def invert(grid):
-    swap = {0: 0, 1: 2, 2: 1, 3: 3}
-    return [[swap[c] for c in row] for row in grid]
+def imag(im):
+    """The IMAG chunk's contents (not compressed) and the palette's size.
+    Colour 0 is the transparent one."""
+    w, h = im.size
+    px = im.load()
+    solid = b''.join(bytes(px[x, y][:3]) for y in range(h) for x in range(w) if px[x, y][3] >= 128)
+    q = Image.frombytes('RGB', (len(solid) // 3, 1), solid).quantize(31, method=Image.MEDIANCUT, dither=Image.NONE)
+    idx = q.tobytes()
+    n = max(idx) + 1
+    pal, it = bytes(WB[0]) + bytes(q.getpalette()[:3 * n]), iter(idx)
+    pix = bytes(next(it) + 1 if px[x, y][3] >= 128 else 0 for y in range(h) for x in range(w))
+    return struct.pack('>BBBBBBHH', 0, n, 3, 0, 0, 5, len(pix) - 1, len(pal) - 1) + pix + pal, len(pal)
 
 
-def planes(grid):
-    p0, p1 = bytearray(), bytearray()
-    for row in grid:
-        for w in range(WPL):
-            b0 = b1 = 0
-            for bit in range(16):
-                x = w * 16 + bit
-                if x < W:
-                    c = row[x]
-                    if c & 1: b0 |= 0x8000 >> bit
-                    if c & 2: b1 |= 0x8000 >> bit
-            p0 += struct.pack(">H", b0)
-            p1 += struct.pack(">H", b1)
-    return bytes(p0) + bytes(p1)
+def chunk(name, d):
+    return name + struct.pack('>I', len(d)) + d + b'\0' * (len(d) & 1)
 
 
-def image(grid):
-    return struct.pack(">hhhhhIBBI", 0, 0, W, H, DEPTH, 1, 3, 0, 0) + planes(grid)
+def string(s):
+    b = s.encode('latin-1') + b'\0'
+    return struct.pack('>I', len(b)) + b
 
 
-def gadget():
-    return struct.pack(">IhhHHHHHIIIIIHI",
-                       0, 0, 0, W, H,
-                       0x0006,          # GADGIMAGE | GADGHIMAGE
-                       0x0003,          # RELVERIFY | GADGIMMEDIATE
-                       0x0001,          # BOOLGADGET
-                       1, 1, 0, 0, 0, 0,
-                       2)               # UserData: WB_DISKREVISION (OS 2+ icon)
-
-
-def build():
-    grid = draw()
-    out = bytearray()
-    out += struct.pack(">HH", 0xE310, 1)
-    out += gadget()
-    out += bytes([3, 0])                 # WBTOOL
-    out += struct.pack(">IIIIII", 0, 1 if TOOLTYPES else 0, 0x80000000, 0x80000000, 0, 0)
-    out += struct.pack(">I", 16384)
+def build(normal, selected, tool=None, tooltypes=(), stack=8192):
+    w, h = normal.size
+    out = struct.pack('>HH', 0xE310, 1)
+    out += struct.pack('>IhhHHHHHIIIIIHI', 0, 0, 0, w, h, 6, 3, 1, 1, 1, 0, 0, 0, 0, 1)    # struct Gadget; the last 1: OS 2+
+    out += bytes([4 if tool else 3, 0])                                                 # WBPROJECT or WBTOOL
+    out += struct.pack('>IIIIIII', bool(tool), bool(tooltypes), 0x80000000, 0x80000000, 0, 0, stack)
     assert len(out) == 78
-    out += image(grid)
-    out += image(invert(grid))
-    if TOOLTYPES:
-        out += struct.pack(">I", (len(TOOLTYPES) + 1) * 4)
-        for t in TOOLTYPES:
-            b = t.encode("latin-1") + b"\0"
-            out += struct.pack(">I", len(b)) + b
-    return bytes(out)
+    out += planar(normal) + planar(selected)
+    if tool:
+        out += string(tool)
+    if tooltypes:
+        out += struct.pack('>I', (len(tooltypes) + 1) * 4) + b''.join(string(t) for t in tooltypes)
+    (a, pa), (b, pb) = imag(normal), imag(selected)
+    face = struct.pack('>BBBBH', w - 1, h - 1, 0, 0x11, max(pa, pb) - 1)
+    return out + chunk(b'FORM', b'ICON' + chunk(b'FACE', face) + chunk(b'IMAG', a) + chunk(b'IMAG', b))
 
 
-if __name__ == "__main__":
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, "out", "AmiWG.info")
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    data = build()
-    with open(path, "wb") as f:
+if __name__ == '__main__':
+    p = argparse.ArgumentParser()
+    p.add_argument('output')
+    p.add_argument('--image', default='icon')
+    p.add_argument('--stack', type=int, default=8192)
+    p.add_argument('--project')
+    p.add_argument('--tooltypes', nargs='*', default=[])
+    o = p.parse_args()
+    pics = [Image.open(os.path.join(HERE, o.image + s + '.png')).convert('RGBA') for s in ('', '_sel')]
+    data = build(pics[0], pics[1], o.project, o.tooltypes, o.stack)
+    os.makedirs(os.path.dirname(os.path.abspath(o.output)), exist_ok=True)
+    with open(o.output, 'wb') as f:
         f.write(data)
-    print("wrote %s (%d bytes)" % (path, len(data)))
+    print('Written %s (%d bytes)' % (o.output, len(data)))

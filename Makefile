@@ -50,7 +50,7 @@ program_objects := obj/gcc8_c_support.o obj/gcc8_a_support.o $(tool_obj) $(core_
 
 all: $(device) $(program) $(program).info
 
-$(program).info: support/icon.png support/icon_sel.png support/make_icon.py
+$(program).info: support/icon.png support/icon_sel.png support/icon_old.png support/make_icon.py
 	@python3 support/make_icon.py $@ --stack 16384 --tooltypes "(TUNNELS=ENVARC:AmiWG/Tunnels)" \
 	    "(CONFIG=ENVARC:AmiWG/Tunnels/home.conf)" "(NOWINDOW)" "(DONOTWAIT)" "(DEBUG)" "(NOAMISSL)"
 

@@ -7,11 +7,12 @@ AmiWG connects an Amiga to a WireGuard VPN server. It reads the same
   the encrypted tunnel. It is built into the AmiWG program, so there is
   nothing to install in DEVS:.
 - **AmiWG**: one program, a window when started from Workbench and a
-  command in the Shell. It brings tunnels up and down; with Roadshow it
-  adds the interface, routes and name servers by itself.
+  command in the Shell. It brings tunnels up and down; with Roadshow or
+  AmiNetXDuo it adds the interface, routes and name servers by itself.
 
 Requirements: AmigaOS 3.x, a 68020 or better (68040/68060 recommended), and
-a TCP/IP stack. Automatic setup needs Roadshow; wg.device itself works with
+a TCP/IP stack. Automatic setup needs Roadshow or
+[AmiNetXDuo](https://github.com/tinic/AmiNetXDuo); wg.device itself works with
 any SANA-II stack. AmiSSL 5.1+ is used for the data packets when installed.
 
 **Download:** `AmiWG-PROTO.lha`, under **Releases** on the
@@ -34,7 +35,7 @@ files in `ENVARC:AmiWG/Tunnels` (another drawer with the `TUNNELS` tooltype).
 - **Import...** copies a `.conf` from the server into the tunnels drawer.
 - **Copy key** puts the selected tunnel's public key in the clipboard.
 - Tunnels stay up when the window is closed; they live in wg.device and
-  Roadshow, not in the program.
+  the TCP/IP stack, not in the program.
 
 Tooltypes of the AmiWG icon (remove the brackets to switch one on):
 
@@ -99,7 +100,7 @@ PersistentKeepalive = 25   # optional, keeps NAT mappings alive
 Limits: one `[Peer]`, IPv4 only (IPv6 entries are skipped), endpoint by name
 or IPv4 address. The endpoint name is looked up once, at `UP`.
 
-## What UP does with Roadshow
+## What UP does with Roadshow or AmiNetXDuo
 
 1. Loads wg.device (if it isn't in memory yet) and hands it the configuration.
 2. Adds the interface (`wg0`) as point-to-point, with `Address` from the file.
@@ -107,6 +108,8 @@ or IPv4 address. The endpoint name is looked up once, at `UP`.
    `0.0.0.0/0` it adds `0.0.0.0/1` and `128.0.0.0/1` rather than replacing
    your default route. If the server is not on your local network, its
    address keeps a host route through your normal gateway.
+   AmiNetXDuo holds four routes at the same time; `UP` says so when the
+   table is full.
 4. Adds the `DNS` servers.
 5. Writes everything it changed to `ENV:AmiWG/wg0.state`. `DOWN` undoes it.
 

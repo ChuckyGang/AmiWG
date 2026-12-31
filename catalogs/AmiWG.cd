@@ -34,7 +34,7 @@ MSG_ERR_NO_STACK
 No bsdsocket.library: start the TCP/IP stack first.\n
 ;
 MSG_ERR_NOT_ROADSHOW
-The TCP/IP stack has no interface or route API (Roadshow has).\nbsdsocket.library %u.%u: %s\nIf that is UAE's emulated bsdsocket, turn it off in the emulator\nand start Roadshow instead.\n
+The TCP/IP stack has no interface or route API (Roadshow and AmiNetXDuo have).\nbsdsocket.library %u.%u: %s\nIf that is UAE's emulated bsdsocket, turn it off in the emulator\nand start one of those instead.\n
 ;
 MSG_BYTES_FMT
 %u bytes
@@ -377,4 +377,13 @@ About AmiWG
 ;
 MSG_GUI_ABOUT
 %s\n\nWireGuard VPN client for AmigaOS 3.x\n\nTunnels stay up when this window is closed.\n\nhttps://github.com/ChuckyGang/AmiWG\n\n\"WireGuard\" is a registered trademark of Jason A. Donenfeld.
+;
+MSG_ROUTE_EXISTS
+Route %s/%s exists already, left as it is.\n
+;
+MSG_WARN_ROUTE_MASK
+Warning: route %s/%s not added: this TCP/IP stack cannot do this netmask.\n
+;
+MSG_WARN_ROUTE_FULL
+Warning: route %s/%s not added: the route table of the TCP/IP stack is full.\n
 ;

@@ -259,12 +259,136 @@ int wgctl_status(ULONG unit, struct WgStatus *st)
 
 static int RtHdrLen = RTM_HDRLEN;
 
+/* route_cmd(): 0 = done, -1 = failed (Errno()), or */
+#define RT_EXISTS  1            /* there already, not ours */
+#define RT_NOMASK  2            /* the stack cannot do this netmask */
+
 static void put_sin(u8 *p, u32 addr)
 {
 	memset(p, 0, 16);
 	p[0] = 16;
 	p[1] = AF_INET;
 	wg_put_be32(p + 4, addr);
+}
+
+/* One entry of GetRouteInfo()'s table. */
+typedef struct {
+	u32 flags, dst, mask, gw;
+	int have_mask, hdr;
+} rt_entry;
+
+static u8 *rt_next(u8 *p, rt_entry *e)
+{
+	u32 len = ((u32)p[0] << 8) | p[1], addrs, bit;
+	u8 *sa;
+	if (!len) return NULL;
+	e->flags = wg_be32(p + 6);
+	e->dst = 1; e->mask = e->gw = 0; e->have_mask = 0;
+	e->hdr = RTM_HDRLEN;
+	addrs = wg_be32(p + 10);
+	sa = p + RTM_HDRLEN;
+	if (sa[1] != AF_INET && p[RTM_HDRLEN + 2 + 1] == AF_INET) {
+		e->hdr = RTM_HDRLEN + 2;              /* 4-byte aligned header */
+		sa = p + e->hdr;
+	}
+	for (bit = 1; bit < 256; bit <<= 1) {
+		u32 salen;
+		if (!(addrs & bit)) continue;
+		salen = sa[0];
+		if (bit == RTA_DST && sa[1] == AF_INET) e->dst = wg_be32(sa + 4);
+		else if (bit == RTA_GATEWAY && sa[1] == AF_INET) e->gw = wg_be32(sa + 4);
+		else if (bit == RTA_NETMASK) {
+			e->have_mask = 1;
+			e->mask = salen >= 8 ? wg_be32(sa + 4) : 0;
+		}
+		sa += salen ? (salen + 3) & ~3u : 4;
+	}
+	return p + len;
+}
+
+/* The default gateway, and whether 'addr' is on a directly connected
+ * network (a route without a gateway that covers it). Also learns where
+ * the stack puts the first address after the header. */
+static u32 default_gateway(u32 addr, int *local)
+{
+	u8 *t, *p;
+	rt_entry e;
+	u32 gw = 0;
+	*local = 0;
+	t = (u8 *)GetRouteInfo(AF_INET, 0);
+	if (!t) return 0;
+	for (p = t; (p = rt_next(p, &e)) != NULL; ) {
+		if (e.hdr != RTM_HDRLEN) RtHdrLen = e.hdr;
+		if (e.dst == 0 && (!e.have_mask || e.mask == 0) && (e.flags & RTF_GATEWAY) && e.gw) gw = e.gw;
+		else if (!(e.flags & RTF_GATEWAY) && (e.flags & RTF_UP)) {
+			if (e.flags & RTF_HOST) { if (e.dst == addr) *local = 1; }
+			else if (e.have_mask && e.mask && (addr & e.mask) == e.dst) *local = 1;
+		}
+	}
+	FreeRouteInfo(t);
+	return gw;
+}
+
+/* Is there a route to exactly this network? 1 = an interface is on it,
+ * 2 = through a gateway. */
+static int route_known(u32 dst, u32 mask)
+{
+	u8 *t = (u8 *)GetRouteInfo(AF_INET, 0), *p;
+	rt_entry e;
+	int r = 0;
+	if (!t) return 0;
+	for (p = t; !r && (p = rt_next(p, &e)) != NULL; ) {
+		u32 m = (e.flags & RTF_HOST) ? 0xffffffffu : e.mask;
+		if (e.dst == dst && m == mask && (e.flags & RTF_UP)) r = (e.flags & RTF_GATEWAY) ? 2 : 1;
+	}
+	FreeRouteInfo(t);
+	return r;
+}
+
+/* Stacks without a routing socket (AmiNetXDuo) have Roadshow's
+ * AddRouteTagList(). It has no netmask, the class of the address decides;
+ * for other masks AmiNetXDuo has a call of its own. */
+static int is_netxduo(void)
+{
+	const char *p = (const char *)SocketBase->lib_IdString;
+	if (!p || SocketBase->lib_Version != 4 || SocketBase->lib_Revision < NX_REVISION ||
+	    SocketBase->lib_NegSize < NX_CONTROL_LVO) return 0;
+	for (; *p; p++) if (!wg_strncasecmp(p, "AmiNetXDuo", 10)) return 1;
+	return 0;
+}
+
+static u32 class_mask(u32 a)
+{
+	return !(a & 0x80000000u) ? 0xff000000u : (a & 0xc0000000u) == 0x80000000u ? 0xffff0000u : 0xffffff00u;
+}
+
+static int route_tags(int type, u32 dst, u32 mask, u32 gw)
+{
+	int host = mask == 0xffffffffu;
+	LONG r;
+	if (host || mask == class_mask(dst)) {
+		struct TagItem t[3];
+		char d[16], g[16];
+		wg_fmt_ip4(d, sizeof(d), dst);
+		wg_fmt_ip4(g, sizeof(g), gw);
+		t[0].ti_Tag = host ? RTA_DestinationHost : RTA_DestinationNet; t[0].ti_Data = (ULONG)d;
+		t[1].ti_Tag = RTA_Gateway; t[1].ti_Data = (ULONG)g;
+		t[2].ti_Tag = TAG_DONE;    t[2].ti_Data = 0;
+		r = type == RTM_ADD ? AddRouteTagList(t) : DeleteRouteTagList(t);
+	} else {
+		struct NxControl c;
+		if (!is_netxduo()) return RT_NOMASK;
+		memset(&c, 0, sizeof(c));
+		c.nc_Magic = NX_MAGIC;
+		c.nc_Version = NX_VERSION;
+		c.nc_Destination = dst;
+		c.nc_NetMask = mask;
+		c.nc_Gateway = gw;
+		r = NetStackControl(NX_MAGIC, type == RTM_ADD ? NX_ROUTE_ADD : NX_ROUTE_DELETE, &c, sizeof(c));
+	}
+	if (!r) return 0;
+	if (type == RTM_ADD && Errno() == B_EEXIST) return RT_EXISTS;
+	return -1;
 }
 
 /* The routing socket speaks struct rt_msghdr; build it byte by byte so
@@ -291,59 +415,18 @@ static int route_cmd(int type, u32 dst, u32 mask, u32 gw)
 	msg[1] = (u8)len;
 
 	s = socket(AF_ROUTE, SOCK_RAW, 0);
-	if (s < 0) return -1;
-	r = send(s, msg, len, 0);
-	if (r < 0 && type == RTM_ADD && Errno() == B_EEXIST) r = 0;
-	if (r < 0 && type == RTM_DELETE && Errno() == B_ESRCH) r = 0;
-	CloseSocket(s);
-	return r < 0 ? -1 : 0;
-}
-
-/* The default gateway, and whether 'addr' is on a directly connected
- * network (a route without a gateway that covers it). Also learns where
- * the stack puts the first address after the header. */
-static u32 default_gateway(u32 addr, int *local)
-{
-	u8 *t, *p;
-	u32 gw = 0;
-	*local = 0;
-	t = (u8 *)GetRouteInfo(AF_INET, 0);
-	if (!t) return 0;
-	for (p = t; ; ) {
-		u32 len = ((u32)p[0] << 8) | p[1];
-		u32 flags, addrs, bit;
-		u32 dst = 1, mask = 0, g = 0;
-		int have_mask = 0;
-		u8 *sa;
-		if (!len) break;
-		flags = wg_be32(p + 6);
-		addrs = wg_be32(p + 10);
-		sa = p + RTM_HDRLEN;
-		if (sa[1] != AF_INET && p[RTM_HDRLEN + 2 + 1] == AF_INET) {
-			RtHdrLen = RTM_HDRLEN + 2;    /* 4-byte aligned header */
-			sa = p + RtHdrLen;
-		}
-		for (bit = 1; bit < 256; bit <<= 1) {
-			u32 salen;
-			if (!(addrs & bit)) continue;
-			salen = sa[0];
-			if (bit == RTA_DST && sa[1] == AF_INET) dst = wg_be32(sa + 4);
-			else if (bit == RTA_GATEWAY && sa[1] == AF_INET) g = wg_be32(sa + 4);
-			else if (bit == RTA_NETMASK) {
-				have_mask = 1;
-				mask = salen >= 8 ? wg_be32(sa + 4) : 0;
-			}
-			sa += salen ? (salen + 3) & ~3u : 4;
-		}
-		if (dst == 0 && (!have_mask || mask == 0) && (flags & RTF_GATEWAY) && g) gw = g;
-		else if (!(flags & RTF_GATEWAY) && (flags & RTF_UP)) {
-			if (flags & RTF_HOST) { if (dst == addr) *local = 1; }
-			else if (have_mask && mask && (addr & mask) == dst) *local = 1;
-		}
-		p += len;
+	if (s < 0) {
+		/* These stacks let a second route to the same network silently
+		 * replace the first. */
+		if (type == RTM_ADD && route_known(dst, mask)) return RT_EXISTS;
+		return route_tags(type, dst, mask, gw);
 	}
-	FreeRouteInfo(t);
-	return gw;
+	r = send(s, msg, len, 0);
+	if (r < 0 && type == RTM_ADD && Errno() == B_EEXIST) r = RT_EXISTS;
+	else if (r < 0 && type == RTM_DELETE && Errno() == B_ESRCH) r = 0;
+	else if (r > 0) r = 0;
+	CloseSocket(s);
+	return r;
 }
 
 /* ------------------------------------------------------------- state */
@@ -547,6 +630,23 @@ static void full_path(const char *name, char *buf, u32 size)
 
 /* ---------------------------------------------------------------- UP */
 
+/* Add a route and write it down for DOWN; a route that was there before is
+ * not ours to delete. */
+static void add_route(state_t *st, u32 dst, u32 mask, u32 gw)
+{
+	char a[16], m[16], g[16];
+	int r = route_cmd(RTM_ADD, dst, mask, gw);
+	ip_str(a, dst);
+	ip_str(m, mask);
+	ip_str(g, gw);
+	if (!r) st_add(st, "route %s %s %s\n", a, m, g);
+	else if (r == RT_EXISTS) out(GS(MSG_ROUTE_EXISTS), a, m);
+	else if (r == RT_NOMASK) out(GS(MSG_WARN_ROUTE_MASK), a, m);
+	else if (sock_errno() == B_ENOBUFS) out(GS(MSG_WARN_ROUTE_FULL), a, m);
+	else if (mask == 0xffffffffu) out(GS(MSG_WARN_HOST_ROUTE), a, g, (s32)sock_errno());
+	else out(GS(MSG_WARN_ROUTE), a, m, (s32)sock_errno());
+}
+
 LONG wgctl_up(const char *conf, const char *iface, ULONG unit, ULONG flags, ULONG wait)
 {
 	struct WgConfigure *wc = NULL;
@@ -646,10 +746,7 @@ LONG wgctl_up(const char *conf, const char *iface, ULONG unit, ULONG flags, ULON
 			if (local) {
 				/* same network: the network route beats the /1 halves */
 			} else if (gw) {
-				ip_str(a, epaddr);
-				ip_str(b, gw);
-				if (route_cmd(RTM_ADD, epaddr, 0xffffffffu, gw) == 0) st_add(st, "route %s 255.255.255.255 %s\n", a, b);
-				else out(GS(MSG_WARN_HOST_ROUTE), a, b, (s32)sock_errno());
+				add_route(st, epaddr, 0xffffffffu, gw);
 			} else {
 				out(GS(MSG_WARN_NO_GATEWAY));
 			}
@@ -658,19 +755,14 @@ LONG wgctl_up(const char *conf, const char *iface, ULONG unit, ULONG flags, ULON
 			u32 net = c->allowed[i].net, mask = c->allowed[i].mask;
 			if (mask == 0) {
 				/* Everything: two halves beat the default route without replacing it. */
-				ip_str(b, peer);
-				if (route_cmd(RTM_ADD, 0x00000000u, 0x80000000u, peer) == 0) st_add(st, "route 0.0.0.0 128.0.0.0 %s\n", b);
-				else out(GS(MSG_WARN_ROUTE), "0.0.0.0", "128.0.0.0", (s32)sock_errno());
-				if (route_cmd(RTM_ADD, 0x80000000u, 0x80000000u, peer) == 0) st_add(st, "route 128.0.0.0 128.0.0.0 %s\n", b);
-				else out(GS(MSG_WARN_ROUTE), "128.0.0.0", "128.0.0.0", (s32)sock_errno());
+				add_route(st, 0x00000000u, 0x80000000u, peer);
+				add_route(st, 0x80000000u, 0x80000000u, peer);
 				continue;
 			}
 			if (net == peer && mask == 0xffffffffu) continue;    /* the interface route */
-			ip_str(a, net);
-			ip_str(m, mask);
-			ip_str(b, peer);
-			if (route_cmd(RTM_ADD, net, mask, peer) == 0) st_add(st, "route %s %s %s\n", a, m, b);
-			else out(GS(MSG_WARN_ROUTE), a, m, (s32)sock_errno());
+			/* Some stacks (AmiNetXDuo) do give the interface its network. */
+			if (mask == c->netmask && net == (c->address & mask) && route_known(net, mask) == 1) continue;
+			add_route(st, net, mask, peer);
 		}
 	}
 	if (!(flags & WGUP_NODNS) && HaveDNS) {

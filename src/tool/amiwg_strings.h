@@ -119,8 +119,11 @@
 #define MSG_GUI_DELETED              113
 #define MSG_GUI_ABOUT_TITLE          114
 #define MSG_GUI_ABOUT                115
+#define MSG_ROUTE_EXISTS             116
+#define MSG_WARN_ROUTE_MASK          117
+#define MSG_WARN_ROUTE_FULL          118
 
-#define MSG_COUNT 116
+#define MSG_COUNT 119
 
 #endif /* AMIWG_STRINGS_H */
 
@@ -137,7 +140,7 @@ const char *const DPStringDefaults[MSG_COUNT] = {
     /*   2 MSG_ERR_DEVICE_DAMAGED */ "The built-in wg.device is damaged.\n",
     /*   3 MSG_ERR_DEVICE_START */ "wg.device did not start (out of memory?)\n",
     /*   4 MSG_ERR_NO_STACK */ "No bsdsocket.library: start the TCP/IP stack first.\n",
-    /*   5 MSG_ERR_NOT_ROADSHOW */ "The TCP/IP stack has no interface or route API (Roadshow has).\nbsdsocket.library %u.%u: %s\nIf that is UAE's emulated bsdsocket, turn it off in the emulator\nand start Roadshow instead.\n",
+    /*   5 MSG_ERR_NOT_ROADSHOW */ "The TCP/IP stack has no interface or route API (Roadshow and AmiNetXDuo have).\nbsdsocket.library %u.%u: %s\nIf that is UAE's emulated bsdsocket, turn it off in the emulator\nand start one of those instead.\n",
     /*   6 MSG_BYTES_FMT */ "%u bytes",
     /*   7 MSG_ERR_UP_NEEDS_FILE */ "UP needs a configuration file.\n",
     /*   8 MSG_ERR_CANNOT_READ */ "Cannot read %s\n",
@@ -248,5 +251,8 @@ const char *const DPStringDefaults[MSG_COUNT] = {
     /* 113 MSG_GUI_DELETED */ "Deleted %s\n",
     /* 114 MSG_GUI_ABOUT_TITLE */ "About AmiWG",
     /* 115 MSG_GUI_ABOUT */ "%s\n\nWireGuard VPN client for AmigaOS 3.x\n\nTunnels stay up when this window is closed.\n\nhttps://github.com/ChuckyGang/AmiWG\n\n\"WireGuard\" is a registered trademark of Jason A. Donenfeld.",
+    /* 116 MSG_ROUTE_EXISTS */ "Route %s/%s exists already, left as it is.\n",
+    /* 117 MSG_WARN_ROUTE_MASK */ "Warning: route %s/%s not added: this TCP/IP stack cannot do this netmask.\n",
+    /* 118 MSG_WARN_ROUTE_FULL */ "Warning: route %s/%s not added: the route table of the TCP/IP stack is full.\n",
 };
 #endif /* DPSTRINGS_DEFINE_TABLE */

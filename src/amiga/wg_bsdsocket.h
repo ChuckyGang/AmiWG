@@ -24,6 +24,8 @@
 #define B_EWOULDBLOCK  35
 #define B_EEXIST       17
 #define B_ESRCH        3
+#define B_EAFNOSUPPORT 47
+#define B_ENOBUFS      55
 
 struct in_addr { ULONG s_addr; };
 
@@ -81,6 +83,35 @@ typedef struct { ULONG fds_bits[2]; } bsd_fd_set;          /* FD_SETSIZE 64 */
 #define SM_Online  1
 #define SM_Down    2
 #define SM_Up      3
+
+/* AddRouteTagList(): addresses as text, the netmask follows from the class */
+#define RTR_BASE              (TAG_USER + 1600)
+#define RTA_Gateway           (RTR_BASE + 2)
+#define RTA_DestinationHost   (RTR_BASE + 4)
+#define RTA_DestinationNet    (RTR_BASE + 5)
+
+/* AmiNetXDuo's NetStackControl(), a call of its own that takes any netmask
+ * (include/aminetxduo/netstatus.h there). The library refuses a caller whose
+ * version is not exactly its own, so a changed layout is an error and not an
+ * accident. */
+#define NX_MAGIC         0x414E5351UL
+#define NX_VERSION       16
+#define NX_REVISION      10       /* the first lib_Revision that has the call */
+#define NX_CONTROL_LVO   876
+#define NX_ROUTE_ADD     5
+#define NX_ROUTE_DELETE  6
+struct NxControl {
+	ULONG nc_Magic;
+	UWORD nc_Version;
+	UWORD nc_Index;
+	ULONG nc_Destination;
+	ULONG nc_NetMask;
+	ULONG nc_Gateway;
+	UBYTE nc_Rest[276];       /* not used for routes, must be there */
+};
+#define NetStackControl(magic, op, arg, size) \
+	LP4(876, LONG, NetStackControl, ULONG, (magic), d0, ULONG, (op), d1, APTR, (arg), a0, \
+	    ULONG, (size), d2, , SocketBase)
 
 /* routing socket messages (net/route.h, RTM_VERSION 3) */
 #define RTM_VERSION  3
